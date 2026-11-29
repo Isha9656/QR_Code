@@ -117,6 +117,7 @@ class QRCodeResponse(BaseModel):
     status: str
     current_destination: Optional[str] = None
     current_business_name: Optional[str] = None
+    current_tenant_id: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
     redirect_url: Optional[str] = None
@@ -183,6 +184,9 @@ class AssignRequest(BaseModel):
     destination_url: str = Field(..., min_length=1)
     notes: Optional[str] = None
     expiry_date: Optional[datetime] = None
+    tenant_id: Optional[str] = Field(None, max_length=100)
+    product_type: Optional[str] = Field("review_manager", max_length=50)
+    table_number: Optional[str] = Field(None, max_length=50)
 
     @field_validator("destination_url")
     @classmethod
@@ -216,6 +220,9 @@ class ReassignRequest(BaseModel):
     destination_url: str = Field(..., min_length=1)
     notes: Optional[str] = None
     expiry_date: Optional[datetime] = None
+    tenant_id: Optional[str] = Field(None, max_length=100)
+    product_type: Optional[str] = Field("review_manager", max_length=50)
+    table_number: Optional[str] = Field(None, max_length=50)
     confirm_reassignment: bool = Field(..., description="Must be True to confirm reassignment")
 
     @field_validator("destination_url")
@@ -230,6 +237,9 @@ class AssignmentResponse(BaseModel):
     business_name: str
     destination_url: str
     notes: Optional[str] = None
+    tenant_id: Optional[str] = None
+    product_type: Optional[str] = None
+    table_number: Optional[str] = None
     is_active: bool
     assigned_by: int
     assigned_by_name: Optional[str] = None
@@ -256,6 +266,7 @@ class QRResolveResponse(BaseModel):
     qr_id: Optional[str] = None
     destination_url: Optional[str] = None
     business_name: Optional[str] = None
+    tenant_id: Optional[str] = None
     message: Optional[str] = None
 
 

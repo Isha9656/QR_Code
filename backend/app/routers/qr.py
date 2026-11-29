@@ -34,6 +34,7 @@ def qr_to_response(
         status=qr.status.value,
         current_destination=qr.current_destination,
         current_business_name=qr.current_business_name,
+        current_tenant_id=qr.current_tenant_id,
         created_at=qr.created_at,
         created_at_ist=to_ist_str(qr.created_at),
         updated_at=qr.updated_at,
@@ -78,6 +79,7 @@ async def list_qr_codes(
     search: Optional[str] = Query(None),
     business: Optional[str] = Query(None),
     scan_activity: Optional[str] = Query(None, description="all, has_scans, never_scanned, inactive_30d"),
+    tenant_id: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -97,6 +99,7 @@ async def list_qr_codes(
             or_(
                 QRCode.qr_id.ilike(f"%{s}%"),
                 QRCode.current_business_name.ilike(f"%{s}%"),
+                QRCode.current_tenant_id.ilike(f"%{s}%"),
                 QRCode.token.ilike(f"%{s}%"),
                 QRCode.current_destination.ilike(f"%{s}%"),
             )
@@ -104,6 +107,9 @@ async def list_qr_codes(
     
     if business:
         query = query.filter(QRCode.current_business_name.ilike(f"%{business.strip()}%"))
+
+    if tenant_id:
+        query = query.filter(QRCode.current_tenant_id == tenant_id)
 
     # Scan activity filtering
     if scan_activity and scan_activity != "all":

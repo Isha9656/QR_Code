@@ -28,6 +28,9 @@ def assignment_to_response(assignment: QRAssignment, db: Session) -> AssignmentR
         business_name=assignment.business_name,
         destination_url=assignment.destination_url,
         notes=assignment.notes,
+        tenant_id=assignment.tenant_id,
+        product_type=assignment.product_type,
+        table_number=assignment.table_number,
         is_active=assignment.is_active,
         assigned_by=assignment.assigned_by,
         assigned_by_name=assigned_user.display_name if assigned_user else None,
@@ -93,6 +96,9 @@ async def assign_qr(
         business_name=request.business_name,
         destination_url=request.destination_url,
         notes=request.notes,
+        tenant_id=request.tenant_id,
+        product_type=request.product_type or "review_manager",
+        table_number=request.table_number,
         assigned_by=current_user.id,
         is_active=True,
         expiry_date=request.expiry_date,
@@ -103,6 +109,7 @@ async def assign_qr(
     qr.status = QRStatus.ACTIVE
     qr.current_destination = request.destination_url
     qr.current_business_name = request.business_name
+    qr.current_tenant_id = request.tenant_id
     
     # Audit
     audit = AuditLog(
@@ -114,6 +121,9 @@ async def assign_qr(
             "qr_id": qr.qr_id,
             "business_name": request.business_name,
             "destination_url": request.destination_url,
+            "tenant_id": request.tenant_id,
+            "product_type": request.product_type or "review_manager",
+            "table_number": request.table_number,
         }),
     )
     db.add(audit)
@@ -174,6 +184,9 @@ async def reassign_qr(
         business_name=request.business_name,
         destination_url=request.destination_url,
         notes=request.notes,
+        tenant_id=request.tenant_id,
+        product_type=request.product_type or "review_manager",
+        table_number=request.table_number,
         assigned_by=current_user.id,
         is_active=True,
         expiry_date=request.expiry_date,
@@ -184,10 +197,12 @@ async def reassign_qr(
     qr.status = QRStatus.ACTIVE
     qr.current_destination = request.destination_url
     qr.current_business_name = request.business_name
+    qr.current_tenant_id = request.tenant_id
     
     # Audit
     old_dest = current_assignment.destination_url if current_assignment else None
     old_biz = current_assignment.business_name if current_assignment else None
+    old_tenant = current_assignment.tenant_id if current_assignment else None
     audit = AuditLog(
         user_id=current_user.id,
         action="reassign",
@@ -197,8 +212,12 @@ async def reassign_qr(
             "qr_id": qr.qr_id,
             "old_business": old_biz,
             "old_destination": old_dest,
+            "old_tenant": old_tenant,
             "new_business": request.business_name,
             "new_destination": request.destination_url,
+            "new_tenant": request.tenant_id,
+            "product_type": request.product_type or "review_manager",
+            "table_number": request.table_number,
         }),
     )
     db.add(audit)
@@ -331,6 +350,7 @@ async def retire_qr(
     # Preserve current_business_name for historical client attribution
     if current_assignment and not qr.current_business_name:
         qr.current_business_name = current_assignment.business_name
+    qr.current_tenant_id = None
     
     audit = AuditLog(
         user_id=current_user.id,

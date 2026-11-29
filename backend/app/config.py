@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Union, List
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator
 from functools import lru_cache
 
@@ -10,6 +10,8 @@ _DEFAULT_DB_PATH = (_BACKEND_DIR / "qr_system.db").as_posix()
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="allow")
+
     APP_NAME: str = "Internal QR Management System"
     APP_VERSION: str = "1.0.0"
     
@@ -81,10 +83,6 @@ class Settings(BaseSettings):
         if not self.TRUSTED_PROXIES:
             return set()
         return {p.strip().lower() for p in self.TRUSTED_PROXIES.split(",") if p.strip()}
-
-    class Config:
-        env_file = ".env"
-        extra = "allow"
 
     def validate_production_config(self):
         if self.ENVIRONMENT.lower() == "production":
