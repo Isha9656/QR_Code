@@ -25,6 +25,7 @@ def qr_to_response(qr: QRCode) -> QRCodeResponse:
         status=qr.status.value,
         current_destination=qr.current_destination,
         current_business_name=qr.current_business_name,
+        current_tenant_id=qr.current_tenant_id,
         created_at=qr.created_at,
         updated_at=qr.updated_at,
         redirect_url=get_qr_redirect_url(qr.token),
@@ -64,6 +65,7 @@ async def list_qr_codes(
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
     business: Optional[str] = Query(None),
+    tenant_id: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -82,12 +84,16 @@ async def list_qr_codes(
             or_(
                 QRCode.qr_id.ilike(f"%{search}%"),
                 QRCode.current_business_name.ilike(f"%{search}%"),
+                QRCode.current_tenant_id.ilike(f"%{search}%"),
                 QRCode.token.ilike(f"%{search}%"),
             )
         )
     
     if business:
         query = query.filter(QRCode.current_business_name.ilike(f"%{business}%"))
+
+    if tenant_id:
+        query = query.filter(QRCode.current_tenant_id == tenant_id)
     
     total = query.count()
     total_pages = max(1, (total + per_page - 1) // per_page)

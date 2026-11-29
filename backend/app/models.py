@@ -51,6 +51,7 @@ class QRCode(Base):
     # Current active assignment (denormalized for fast lookups)
     current_destination = Column(Text, nullable=True)
     current_business_name = Column(String(200), nullable=True)
+    current_tenant_id = Column(String(100), nullable=True, index=True)
 
     # Relationships
     assignments = relationship("QRAssignment", back_populates="qr_code", order_by="QRAssignment.assigned_at.desc()")
@@ -69,6 +70,9 @@ class QRAssignment(Base):
     business_name = Column(String(200), nullable=False)
     destination_url = Column(Text, nullable=False)
     notes = Column(Text, nullable=True)
+    tenant_id = Column(String(100), nullable=True, index=True)
+    product_type = Column(String(50), nullable=True, default="review_manager")
+    table_number = Column(String(50), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     assigned_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -86,6 +90,7 @@ class QRAssignment(Base):
         Index("ix_qr_assignments_active", "qr_code_id", "is_active",
               unique=True,
               sqlite_where=Column("is_active") == True),
+        Index("ix_qr_assignments_tenant_active", "tenant_id", "is_active"),
     )
 
 

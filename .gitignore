@@ -6,6 +6,9 @@ __pycache__/
 *.env
 .env
 !.env.example
+venv/
+**/venv/
+*.command
 
 # Database & Backups
 *.db

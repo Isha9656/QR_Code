@@ -183,6 +183,7 @@ async def resolve_qr_api(token: str, db: Session = Depends(get_db)):
             qr_id=qr.qr_id,
             destination_url=qr.current_destination,
             business_name=qr.current_business_name,
+            tenant_id=qr.current_tenant_id,
         )
     
     if qr.status == QRStatus.DISABLED:
