@@ -1,6 +1,10 @@
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_BASE =
+  import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '/qr-api' : '');
+
+const BASE_PATH = (import.meta.env.BASE_URL || '/qr/').replace(/\/+$/, '');
+const LOGIN_PATH = `${BASE_PATH}/login`;
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -25,8 +29,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+      if (window.location.pathname !== LOGIN_PATH) {
+        window.location.href = LOGIN_PATH;
       }
     }
     return Promise.reject(error);

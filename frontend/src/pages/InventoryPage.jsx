@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { qrAPI, printAPI } from '../services/api';
+import { qrAPI, printAPI, API_BASE } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 export default function InventoryPage() {
@@ -527,7 +527,7 @@ export default function InventoryPage() {
                 <div className="qr-preview-box">
                   <div className="qr-watermark">PERMANENT STICKER</div>
                   <img
-                    src={`${import.meta.env.VITE_API_URL || ''}/api/qr/export/png/${detailQR.id}?size=240`}
+                    src={`${API_BASE}/api/qr/export/png/${detailQR.id}?size=240`}
                     alt={detailQR.qr_id}
                     className="qr-large-image"
                   />
