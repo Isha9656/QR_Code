@@ -1,7 +1,7 @@
-const CACHE_NAME = 'qr-manager-v1';
+const CACHE_NAME = 'qr-manager-v2';
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
+  '/qr/',
+  '/qr/index.html',
 ];
 
 // Install - cache essential assets
@@ -31,7 +31,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
   // Always go to network for API calls and QR redirects
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/q/') || url.pathname.startsWith('/qr/')) {
+  if (url.pathname.startsWith('/qr-api/') || url.pathname.startsWith('/api/') || url.pathname.startsWith('/q/')) {
     event.respondWith(
       fetch(event.request).catch(() => {
         return new Response(JSON.stringify({ error: 'Offline' }), {
@@ -58,7 +58,7 @@ self.addEventListener('fetch', (event) => {
       }).catch(() => {
         // Return offline page for navigation requests
         if (event.request.mode === 'navigate') {
-          return caches.match('/');
+          return caches.match('/qr/') || caches.match('/qr/index.html');
         }
         return new Response('Offline', { status: 503 });
       });

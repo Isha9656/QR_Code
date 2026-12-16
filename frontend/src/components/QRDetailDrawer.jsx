@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { qrAPI, printAPI } from '../services/api';
+import { qrAPI, printAPI, API_BASE } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatIST } from '../utils/date';
 
@@ -233,7 +233,7 @@ export default function QRDetailDrawer({ qr, onClose, onUpdated }) {
                       <img
                         src={
                           previewBlobUrl ||
-                          `${import.meta.env.VITE_API_URL || ''}/api/qr/export/png/${numericId || qrId}?size=240${
+                          `${API_BASE}/api/qr/export/png/${numericId || qrId}?size=240${
                             localStorage.getItem('token') ? `&token=${encodeURIComponent(localStorage.getItem('token'))}` : ''
                           }`
                         }

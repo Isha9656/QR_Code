@@ -453,6 +453,73 @@ class ClientDetailResponse(BaseModel):
     never_scanned_count: int
     not_scanned_30d_count: int
     items: List[ClientQRDetailResponse]
+
+
+# ---- Stage 2B: M2M Integration Schemas ----
+
+class InternalAllocateRequest(BaseModel):
+    product_type: str = Field(..., description="Target product: 'review_manager' or 'digital_card'")
+    destination_url: str = Field(..., description="Target tenant product destination URL")
+    business_name: str = Field(..., min_length=1, max_length=200)
+    table_number: Optional[str] = Field(None, max_length=50)
+    notes: Optional[str] = Field(None, max_length=500)
+    idempotency_key: Optional[str] = Field(None, max_length=128)
+
+
+class InternalAllocateResponse(BaseModel):
+    qr_id: str
+    token: str
+    redirect_url: str
+    destination_url: str
+    business_name: str
+    tenant_id: str
+    product_type: str
+    table_number: Optional[str] = None
+    status: str
+    assigned_at: datetime
+    is_idempotent_replay: bool = False
+
+
+class InternalDeactivateRequest(BaseModel):
+    qr_id: Optional[str] = Field(None, description="Specific QR ID to deactivate. If omitted, deactivates all active tenant QRs.")
+    product_type: Optional[str] = Field(None, description="Optional product filter if deactivating all.")
+    reason: Optional[str] = Field("Tenant deactivation", max_length=255)
+
+
+class InternalDeactivateResponse(BaseModel):
+    tenant_id: str
+    deactivated_count: int
+    deactivated_qr_ids: List[str]
+    message: str
+
+
+class InternalReassignRequest(BaseModel):
+    qr_id: str = Field(..., description="QR ID to reassign (e.g. 'QR-000001')")
+    new_destination_url: str = Field(..., description="New target destination URL")
+    business_name: Optional[str] = Field(None, max_length=200)
+    product_type: Optional[str] = Field(None, max_length=50)
+    table_number: Optional[str] = Field(None, max_length=50)
+    notes: Optional[str] = Field(None, max_length=500)
+    idempotency_key: Optional[str] = Field(None, max_length=128)
+
+
+class InternalTenantQRItem(BaseModel):
+    qr_id: str
+    token: str
+    redirect_url: str
+    destination_url: Optional[str] = None
+    business_name: Optional[str] = None
+    tenant_id: Optional[str] = None
+    product_type: Optional[str] = None
+    table_number: Optional[str] = None
+    status: str
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+
+class InternalTenantQRListResponse(BaseModel):
+    tenant_id: str
+    items: List[InternalTenantQRItem]
     total: int
     page: int
     per_page: int
@@ -518,6 +585,3 @@ class TestQRsCleanupResponse(BaseModel):
     cleaned_count: int
     cleaned_qr_ids: List[str]
     message: str
-
-
-

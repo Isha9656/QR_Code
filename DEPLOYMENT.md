@@ -13,64 +13,122 @@ This document outlines the operational procedures for deploying, securing, backi
 2. **Environment Variable Security**:
    Ensure `ENVIRONMENT=production` and generate a cryptographically strong `SECRET_KEY` using:
    ```bash
-   python -c "import secrets; print(secrets.token_hex(32))"
+   python3 -c "import secrets; print(secrets.token_hex(32))"
    ```
    The backend will refuse to start if the default development secret is detected in production mode.
-3. **Mandatory Default Password Replacement**:
-   On initial startup, the default administrator account (`admin`) is created with a persistent `must_change_password=True` flag. Until changed via `/api/auth/change-password`, all normal operations are rejected with `HTTP 403 Forbidden`.
+3. **Mandatory Initial Admin Password & Password Replacement**:
+   In production, `INITIAL_ADMIN_PASSWORD` must be set to a secure password (minimum 12 characters, not `admin123`) before first startup. On initial startup, the default administrator account (`admin`) is created with `must_change_password=True`. Until changed via `/api/auth/change-password`, all normal operations are rejected with `HTTP 403 Forbidden`.
+4. **Port Isolation (Coexistence with VAJRA Platform)**:
+   The existing VAJRA Platform uses port `8000`. The QR backend runs independently on `127.0.0.1:8001` via the `qr-backend` systemd service and never touches port `8000`.
 
 ---
 
-## 2. Reverse Proxy Configuration (HTTPS)
+## 2. Ubuntu 24.04 AWS Production Deployment
 
-### Option A: Caddy Server (Recommended — Automatic Let's Encrypt SSL)
-Create `Caddyfile`:
-```caddy
-qr.internal.company.com {
-    # Backend API and QR Redirection
-    handle /api/* {
-        reverse_proxy localhost:8000
-    }
-    handle /q/* {
-        reverse_proxy localhost:8000
-    }
-    handle /qr/* {
-        reverse_proxy localhost:8000
-    }
+### A. Directory & Backend Setup (`127.0.0.1:8001`)
+```bash
+sudo mkdir -p /var/www/qr-system
+sudo chown -R $USER:$USER /var/www/qr-system
+cd /var/www/qr-system
+git clone https://github.com/Isha9656/QR_Code.git .
 
-    # Frontend Single Page App
-    handle {
-        root * /var/www/qr-system/frontend/dist
-        try_files {path} /index.html
-        file_server
-    }
-}
+# Backend virtual environment
+cd /var/www/qr-system/backend
+python3 -m venv venv
+./venv/bin/pip install --upgrade pip
+./venv/bin/pip install -r requirements.txt
+
+# Configure production environment (do NOT commit .env)
+cp .env.example .env
+chmod 600 .env
 ```
 
-### Option B: Nginx Reverse Proxy
+Edit `/var/www/qr-system/backend/.env`:
+```env
+ENVIRONMENT=production
+BASE_URL=https://your-domain.com
+DATABASE_URL=sqlite:///./qr_system.db
+SECRET_KEY=<generated-64-hex-char-secret>
+INITIAL_ADMIN_PASSWORD=<strong-initial-password-12-plus-chars>
+CORS_ORIGINS=https://your-domain.com
+INTERNAL_SERVICE_ENABLED=true
+INTERNAL_SERVICE_KEY=<generated-m2m-secret>
+ALLOWED_DESTINATION_DOMAINS=vrajaai.com
+```
+
+### B. Independent Systemd Service (`qr-backend`)
+Create `/etc/systemd/system/qr-backend.service`:
+```ini
+[Unit]
+Description=Internal QR Management System Backend (FastAPI)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/qr-system/backend
+EnvironmentFile=/var/www/qr-system/backend/.env
+ExecStart=/var/www/qr-system/backend/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start `qr-backend`:
+```bash
+sudo chown -R www-data:www-data /var/www/qr-system/backend
+sudo systemctl daemon-reload
+sudo systemctl enable qr-backend
+sudo systemctl start qr-backend
+sudo systemctl status qr-backend
+```
+
+### C. Frontend Build (`/var/www/qr-system/frontend/dist`)
+```bash
+cd /var/www/qr-system/frontend
+npm ci
+VITE_API_URL=/qr-api npm run build
+```
+The production static bundle is built to `/var/www/qr-system/frontend/dist` with Vite `base: '/qr/'` and React `BrowserRouter basename="/qr"`.
+
+### D. Nginx Reverse Proxy Configuration (HTTPS)
+Add the following location blocks to your existing Nginx server block (preserving VAJRA Platform routes on port `8000`):
 ```nginx
-server {
-    listen 443 ssl http2;
-    server_name qr.internal.company.com;
-
-    ssl_certificate /etc/letsencrypt/live/qr.internal.company.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/qr.internal.company.com/privkey.pem;
-
-    # Frontend SPA
-    location / {
-        root /var/www/qr-system/frontend/dist;
-        try_files $uri $uri/ /index.html;
+    # QR Frontend SPA under /qr/
+    location = /qr {
+        return 301 /qr/;
     }
 
-    # Backend API & QR Redirects
-    location ~ ^/(api|q|qr)/ {
-        proxy_pass http://127.0.0.1:8000;
+    location /qr/ {
+        alias /var/www/qr-system/frontend/dist/;
+        try_files $uri $uri/ /qr/index.html;
+    }
+
+    # QR Backend API reverse proxy (/qr-api/ -> 127.0.0.1:8001/)
+    location /qr-api/ {
+        proxy_pass http://127.0.0.1:8001/;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
-}
+
+    # Public QR Redirect Route (/q/{token})
+    location /q/ {
+        proxy_pass http://127.0.0.1:8001/q/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+```
+
+Reload Nginx after testing configuration:
+```bash
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ---

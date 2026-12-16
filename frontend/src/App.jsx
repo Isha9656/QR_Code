@@ -111,7 +111,7 @@ function LoginWrapper() {
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/qr">
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginWrapper />} />

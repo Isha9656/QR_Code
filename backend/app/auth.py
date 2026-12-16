@@ -172,11 +172,24 @@ async def get_optional_user(
 
 def create_default_admin(db: Session):
     """Create a default admin user if none exists and set must_change_password."""
+    current_settings = get_settings()
     admin = db.query(User).filter(User.username == "admin").first()
     if admin is None:
+        configured_pw = (current_settings.INITIAL_ADMIN_PASSWORD or "").strip()
+        if current_settings.ENVIRONMENT.lower() == "production":
+            if not configured_pw or configured_pw == "admin123" or len(configured_pw) < 12:
+                raise ValueError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: "
+                    "INITIAL_ADMIN_PASSWORD must be set to a secure password (at least 12 characters, "
+                    "not 'admin123') in production before initial admin creation."
+                )
+            initial_pw = configured_pw
+        else:
+            initial_pw = configured_pw or "admin123"
+
         admin = User(
             username="admin",
-            password_hash=hash_password("admin123"),
+            password_hash=hash_password(initial_pw),
             display_name="System Administrator",
             role=UserRole.ADMIN,
             is_active=True,
@@ -185,7 +198,16 @@ def create_default_admin(db: Session):
         db.add(admin)
         db.commit()
         print("[!] Default admin created with mandatory password change requirement.")
-    elif verify_password("admin123", admin.password_hash) and not admin.must_change_password:
+    elif (
+        (
+            verify_password("admin123", admin.password_hash)
+            or (
+                current_settings.INITIAL_ADMIN_PASSWORD
+                and verify_password(current_settings.INITIAL_ADMIN_PASSWORD, admin.password_hash)
+            )
+        )
+        and not admin.must_change_password
+    ):
         admin.must_change_password = True
         db.commit()
-        print("[!] Existing admin is using default password; must_change_password flag set.")
+        print("[!] Existing admin is using initial/default password; must_change_password flag set.")
