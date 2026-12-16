@@ -74,24 +74,24 @@ def init_db(target_engine=None):
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_scan_events_qr_result_scanned ON qr_scan_events (qr_code_id, result_type, scanned_at)"))
         conn.commit()
 
-            # Check qr_assignments table for Phase 1 VRAJA AI multi-tenant integration
-            assignment_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(qr_assignments)"))]
-            if "tenant_id" not in assignment_cols:
-                conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN tenant_id VARCHAR(100)"))
-                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_assignments_tenant_id ON qr_assignments (tenant_id)"))
-                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_assignments_tenant_active ON qr_assignments (tenant_id, is_active)"))
-                conn.commit()
-            if "product_type" not in assignment_cols:
-                conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN product_type VARCHAR(50) DEFAULT 'review_manager'"))
-                conn.commit()
-            if "table_number" not in assignment_cols:
-                conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN table_number VARCHAR(50)"))
-                conn.commit()
+        # Check qr_assignments table for Phase 1 VRAJA AI multi-tenant integration
+        assignment_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(qr_assignments)"))]
+        if "tenant_id" not in assignment_cols:
+            conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN tenant_id VARCHAR(100)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_assignments_tenant_id ON qr_assignments (tenant_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_assignments_tenant_active ON qr_assignments (tenant_id, is_active)"))
+            conn.commit()
+        if "product_type" not in assignment_cols:
+            conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN product_type VARCHAR(50) DEFAULT 'review_manager'"))
+            conn.commit()
+        if "table_number" not in assignment_cols:
+            conn.execute(text("ALTER TABLE qr_assignments ADD COLUMN table_number VARCHAR(50)"))
+            conn.commit()
 
-            # Check qr_codes table for denormalized active tenant cache
-            qr_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(qr_codes)"))]
-            if "current_tenant_id" not in qr_cols:
-                conn.execute(text("ALTER TABLE qr_codes ADD COLUMN current_tenant_id VARCHAR(100)"))
-                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_codes_current_tenant_id ON qr_codes (current_tenant_id)"))
-                conn.commit()
+        # Check qr_codes table for denormalized active tenant cache
+        qr_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(qr_codes)"))]
+        if "current_tenant_id" not in qr_cols:
+            conn.execute(text("ALTER TABLE qr_codes ADD COLUMN current_tenant_id VARCHAR(100)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_qr_codes_current_tenant_id ON qr_codes (current_tenant_id)"))
+            conn.commit()
 
