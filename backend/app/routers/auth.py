@@ -171,11 +171,16 @@ async def change_password(
             detail="Current password is incorrect",
         )
     
-    # Disallow reusing default password
-    if body.new_password == "admin123":
+    # Disallow reusing initial/default or current password
+    current_settings = get_settings()
+    if (
+        body.new_password == "admin123"
+        or (current_settings.INITIAL_ADMIN_PASSWORD and body.new_password == current_settings.INITIAL_ADMIN_PASSWORD)
+        or verify_password(body.new_password, current_user.password_hash)
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password cannot be the default password. Please choose a unique strong password.",
+            detail="New password cannot be the initial/current password. Please choose a unique strong password.",
         )
     
     current_user.password_hash = hash_password(body.new_password)
