@@ -158,11 +158,14 @@ jobs:
 
       - name: Verify Login & Forgot Password UI in Headless Chromium
         run: |
-          cd frontend
+          cd backend
+          uvicorn app.main:app --host 127.0.0.1 --port 8001 &
+          BACK_PID=$!
+          cd ../frontend
           npx vite preview --port 4173 --host 127.0.0.1 &
           PREVIEW_PID=$!
-          trap "kill $PREVIEW_PID 2>/dev/null || true" EXIT
-          sleep 2
+          trap "kill $BACK_PID $PREVIEW_PID 2>/dev/null || true" EXIT
+          sleep 3
           python3 - <<'PY'
           from playwright.sync_api import sync_playwright
 
