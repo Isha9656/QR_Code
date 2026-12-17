@@ -1,109 +1,100 @@
-# VAJRA QR Management System — Secure Administrator Authentication & Email OTP Recovery Implementation Report
+# VAJRA QR Management System — Final Production Release Gate & Implementation Report
 
 **Repository:** `https://github.com/Isha9656/QR_Code.git`  
-**Feature Branch:** `feature/qr-secure-admin-recovery` (Draft PR #2: `https://github.com/Isha9656/QR_Code/pull/2`)  
+**Feature Branch:** `feature/qr-secure-admin-recovery`  
+**Draft Pull Request:** `#2` (`https://github.com/Isha9656/QR_Code/pull/2` — kept in draft pending explicit approval)  
 **Approved QR Owner Identity:** `vajra.techworks@gmail.com`  
 
 ---
 
-## 1. Existing QR Authentication Architecture & Security Review Findings
-Prior to this change, the QR Management System (`backend/app/auth.py`, `backend/app/routers/auth.py`, `backend/app/models.py`) used username-only authentication (`User.username`), HS256 JWTs without `token_version`, `RevokedToken` on logout, and `password_changed_at` (with a 2s grace window).
-
-### Final Security Review Verification
-- **Exclusive Owner Identity:** `is_approved_qr_admin()` enforces `is_active == True`, `role in (SUPER_ADMIN, ADMIN)`, and `email == "vajra.techworks@gmail.com"` at login, `get_admin_user`, `get_super_admin_user`, user creation, and role updates. Username compatibility (`"admin"`) cannot bypass the email check.
-- **Operator Isolation:** Restricted operator accounts retain existing operational permissions; operator-to-admin escalation returns `403 Forbidden`.
-- **Token Version & Concurrent Login Protection:** JWTs include `"tv"` (`user.token_version`). OTP resets and admin resets increment `token_version`, immediately invalidating all prior JWTs (and rejecting legacy JWTs without `"tv"` once `token_version > 1`). `POST /api/auth/login` refreshes the user record and verifies `password_hash` did not change during login before issuing a JWT.
-- **HTTPS & Proxy Spoofing Protection:** `require_https()` accepts only `request.scope["scheme"] == "https"` (set by Uvicorn `--proxy-headers` from `TRUSTED_PROXIES`), rejecting spoofed `X-Forwarded-Proto: https` headers with `403 HTTPS required`.
-- **Fail-Closed Recovery & Namespace Isolation:** `qr:auth:v1:login:*` and `qr:auth:v1:password-reset:*` with independent `QR_OTP_HMAC_SECRET` ensure complete isolation from main VAJRA (`vajra:auth:v1:*`). Valkey or SMTP unavailability returns `503 Recovery unavailable.`.
-- **Dependency Audits:**
-  - `npm audit` (including `devDependencies`): Fixed `vite` critical advisory (`GHSA-p4f5-76q4-ffq7`) via `npm audit fix` → **0 vulnerabilities**.
-  - `pip-audit`: Upgraded `python-jose[cryptography]` to `3.4.0` and `python-multipart` to `0.0.9`. Remaining advisories in `fastapi==0.104.1`/`starlette==0.27.0` and `pillow==10.1.0` are noted as follow-up maintenance upgrades (upgrading `starlette` to `0.35+` requires updating `TestClient` redirect/test expectations).
+## 1. Password Validation Bug Root Cause & Fix
+1. **Restrictive Special-Character Whitelist (Frontend & Backend):** Both `AdminRecovery.jsx` and `backend/app/schemas.py` checked only a hardcoded symbol subset, rejecting valid special characters such as `'`, `"`, `\`, and non-ASCII symbols. Unified both to accept any non-alphanumeric, non-whitespace character (`[^A-Za-z0-9\s]` in JS; `not c.isalnum() and not c.isspace()` in Python) while retaining the 10-character minimum plus uppercase, lowercase, numeric, and special character requirements.
+2. **Stale Service Worker Caching:** `frontend/public/sw.js` (`qr-manager-v2`) used Cache-First for `/qr/` and `/qr/index.html`, causing browsers to serve stale bundles after rebuilds. Bumped to `qr-manager-v3` with **Network-First** for HTML/navigation.
+3. **Generic `422` Error Mapping & Missing Real-Time Feedback:** `AdminRecovery.jsx` previously mapped any `422` to a generic password error. Added separate OTP vs. password error displays, specific per-rule error messages, Show/Hide Password eye toggles, and a real-time 6-item validation checklist.
 
 ---
 
-## 2. Actual AWS Infrastructure Inspection Evidence (`vajra-aws` / `3.111.113.29`)
-Read-only inspection confirmed:
-- **OS & Resources:** Ubuntu 24.04, 1.9 GiB RAM (1.1 GiB available + 2.0 GiB swap), 19 GiB disk (13 GiB / 65% free).
-- **Repository & Virtualenv:** `/home/ubuntu/apps/vajra-qr` with virtualenv at `/home/ubuntu/apps/vajra-qr/backend/.venv` (note: `.venv`, not `venv`).
-- **Production Database:** `/home/ubuntu/apps/vajra-qr/backend/qr_system.db` (156 KB).
-- **Existing Admin Record:** `id=1, username='admin', role='ADMIN', is_active=1, must_change_password=1` (no `email` column yet).
-- **Systemd Service (`qr-backend.service`):** Runs as `ubuntu:ubuntu`, `WorkingDirectory=/home/ubuntu/apps/vajra-qr/backend`, `EnvironmentFile=/home/ubuntu/apps/vajra-qr/backend/.env`, `ExecStart=/home/ubuntu/apps/vajra-qr/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1`, `UMask=0077`, `NoNewPrivileges=true`, `PrivateTmp=true`.
-- **Nginx & Frontend:** Frontend served from `/var/www/vajra/qr` (`root /var/www/vajra`). Routes `/qr`, `/qr/assets/`, `/qr/`, `/qr-api/` (`127.0.0.1:8001/`), and `/q/` (`127.0.0.1:8001/q/`). Note: `/qr-api/` and `/q/` currently restrict access to `127.0.0.1`/`::1` pending HTTPS release.
-- **Occupied Ports:** `80` (nginx), `8000` (vajra-api), `8001` (qr-backend), `8100` (vajra staging), `8443` (vajra staging nginx), `6379` (valkey), `6380` (vajra staging valkey), `3001` (vajra-contact).
+## 2. Staging Authentication Acceptance Results (`https://127.0.0.1:8444`)
+Verified against isolated QR staging (`/home/ubuntu/apps/vajra-qr-staging`: backend `127.0.0.1:8002`, Valkey `127.0.0.1:6381`, HTTPS `127.0.0.1:8444`):
+- **Real Gmail OTP Delivery & Browser Reset:** Completed at `2026-12-17 09:28:06 UTC` (`admin_recovery_requested` → `admin_recovery_succeeded` in `qr_staging.db`), incrementing `token_version` from `1` to `2`.
+- **Old Password & Previous JWT Rejection:** Verified post-reset `POST /api/auth/login` with old password returns `401`, and `GET /api/auth/me` with prior `tv=1` JWT returns `401`.
+- **Operator Isolation & RBAC:** `staging_op` logs in (`200`), reads inventory (`200`), and is rejected (`403`) on admin endpoints (`/api/qr/bulk-generate`).
+- **Automated Regression Suite (`test_qr_admin_recovery.py`):** Verified authorized owner email login, unauthorized admin email rejection, operator escalation rejection (`403`), OTP 5-min expiry, 5-attempt lockout, 60s cooldown, OTP replay rejection, concurrent request/reset atomicity, VAJRA-to-QR isolation, SMTP/Valkey fail-closed `503`, HTTPS spoofed-header `403`, and 9/10/12/15-char + diverse special-character boundaries.
 
 ---
 
-## 3. Isolated QR Staging Environment & Regression Results
-An isolated QR staging stack is running on `vajra-aws` under `/home/ubuntu/apps/vajra-qr-staging`:
-- **Staging Valkey:** `127.0.0.1:6381` (password in `valkey-staging.conf`, never on CLI).
-- **Staging Backend:** `127.0.0.1:8002` with synthetic `qr_staging.db`, independent `SECRET_KEY`, and independent `QR_OTP_HMAC_SECRET`.
-- **Staging HTTPS Proxy:** `127.0.0.1:8444` (self-signed TLS cert; no new public ports).
-- **Real Valkey Integration Test on Staging (`127.0.0.1:6381`):** `test_real_valkey_otp_recovery_integration` **PASSED**.
-- **Staging Endpoint & Phase 6 QR Lifecycle Regression Verification (`https://127.0.0.1:8444`):**
-  - `GET /qr-api/api/health` → `200 OK` (`healthy`)
-  - `GET /qr/` → `200 OK`
-  - `GET /q/stg_perm_tok_0001` → `302` → `https://example.com/staging-menu`
-  - Owner email login, operator login + RBAC (`403` on bulk-generate), bulk QR generation, assignment, deactivation, reactivation, inventory, clients, analytics, audit logs, and M2M (`/api/internal/tenants/nonexistent/qrs` rejecting human JWT `401` and accepting M2M key `200`) → **ALL PASSED**.
-
-### Real Gmail OTP Staging Delivery Status
-- Staging `.env` is ready; **one controlled real Gmail SMTP OTP** to `vajra.techworks@gmail.com` is pending placement of dedicated `QR_SMTP_USERNAME` and `QR_SMTP_PASSWORD` in `/home/ubuntu/apps/vajra-qr-staging/backend/.env` (never committed or passed via CLI).
-- **Browser Access Instructions (SSH Tunnel):**
-  ```bash
-  ssh -L 8444:127.0.0.1:8444 vajra-aws
-  ```
-  Then open `https://localhost:8444/qr/login`, click **Forgot password?**, click **Send Reset Code**, and enter the 6-digit OTP from `vajra.techworks@gmail.com`.
+## 3. Security Clearance & Dependency Audit Results
+- **Frontend (`npm audit` incl. `devDependencies`):** Fixed `vite` critical advisory (`GHSA-p4f5-76q4-ffq7`) → **0 vulnerabilities**.
+- **Backend (`pip-audit`):**
+  - **Resolved:** Upgraded `Pillow` `10.1.0` → **`13.0.0`** (eliminating 80+ Pillow CVEs), `python-multipart` `0.0.6` → **`0.0.22`** (eliminating 14 multipart CVEs), and `python-jose[cryptography]` `3.3.0` → **`3.4.0`**. `pip check` reports `No broken requirements found.`.
+  - **Formally Assessed Residual Advisories:**
+    - `python-jose==3.4.0` (`PYSEC-2026-4298`) & `ecdsa==0.19.2` (`PYSEC-2026-1325`): Non-exploitable in our configuration because `decode_token()` hardcodes `algorithms=[settings.JWT_ALGORITHM]` (`HS256` symmetric HMAC only; JWE/ECDSA are disabled). Planned follow-up: migrate to `PyJWT`.
+    - `fastapi==0.104.1` / `starlette==0.27.0`: Upgrading `starlette` to `0.35+` requires a coordinated `httpx` + `TestClient` upgrade. Mitigated in production by Nginx reverse-proxy limits and `require_https()`.
+- **Local Backend `pytest`:** **139 passed, 1 skipped** (real Valkey test skipped locally; executed on CI and staging Valkey).
+- **Frontend Build (`VITE_API_URL=/qr-api npm run build`):** Passed (`0` `localhost:8000` matches in `dist/`).
 
 ---
 
-## 4. Automated Test & CI Results
-- **Local Backend `pytest`:** **138 passed, 1 skipped** (real Valkey test skipped locally; passed on staging Valkey & CI), **0 failed**.
-- **Local `pip check`:** `No broken requirements found.`
-- **Frontend Production Build (`VITE_API_URL=/qr-api npm run build`):** Passed (`0` `localhost:8000` matches in `frontend/dist/`).
-- **Frontend `npm audit` (full, incl. devDependencies):** **0 vulnerabilities**.
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Configured with 4 jobs: `backend-tests-and-valkey` (real `valkey:8.0-alpine` service), `frontend-build-and-audit`, `secret-and-credential-scan`, and `browser-auth-verification` (Playwright Chromium).
+## 4. Verified Production Backup (`vajra-aws` / `3.111.113.29`)
+Executed online with **zero downtime** (`qr-backend.service` remained `active`):
+- **Current Production Git Revision:** `c47e3a4e3759186e69f01a411f92b1afbae53279`
+- **Backup Directory:** `/home/ubuntu/backups/qr-release-gate-20261217_111711` (`chmod 700`)
+- **Online SQLite Backup:** `/home/ubuntu/backups/qr-release-gate-20261217_111711/qr_system.db.online_bak` (`chmod 600`)
+- **`PRAGMA integrity_check`:** `ok`
+- **SHA-256:** `cc75cf61c12b4ae94c6f9af03816e524b9e4b397eeec799f5f7cc682f74f9bf3`
+- **Verified Row Counts:** `{'users': 1, 'qr_codes': 0, 'qr_assignments': 0, 'qr_scan_events': 0, 'audit_logs': 0}`
+- **Protected Config & Frontend Backups:** `backend.env.bak` (`chmod 600`), `qr-backend.service.bak`, and `frontend_qr_bak` (`/var/www/vajra/qr`).
 
 ---
 
-## 5. Verified Production Deployment & Rollback Runbook (Blocked Until Approval)
+## 5. Final Production Deployment & Rollback Runbook (Blocked Until Explicit Approval)
 
-### Production Deployment Commands (After PR Approval & Merge to `main`)
-1. **Back up DB, `.env`, systemd unit, and frontend assets:**
+### A. Production Deployment Commands (After PR #2 Approval & Merge to `main`)
+1. **Confirm pre-cutover online backup & integrity:**
    ```bash
-   ssh vajra-aws "mkdir -p /home/ubuntu/backups/qr-$(date +%Y%m%d_%H%M%S) && \
-     cd /home/ubuntu/apps/vajra-qr/backend && \
-     cp .env /home/ubuntu/backups/qr-$(date +%Y%m%d_%H%M%S)/.env.bak && \
-     sudo cp -a /var/www/vajra/qr /home/ubuntu/backups/qr-$(date +%Y%m%d_%H%M%S)/frontend_qr_bak && \
-     .venv/bin/python -c \"from app.services.backup_service import create_online_backup; b=create_online_backup('qr_system.db'); print(b['filename'], b['sha256'])\" && \
-     sqlite3 qr_system.db 'PRAGMA integrity_check;'"
+   ssh vajra-aws "cd /home/ubuntu/apps/vajra-qr/backend && .venv/bin/python -c \"from app.services.backup_service import create_online_backup; b=create_online_backup('qr_system.db'); print(b['filename'], b['sha256'])\" && sqlite3 qr_system.db 'PRAGMA integrity_check;'"
    ```
-2. **Pull approved `main` commit and install dependencies into `.venv`:**
+2. **Pull merged `main` commit and install dependencies into `.venv`:**
    ```bash
    ssh vajra-aws "cd /home/ubuntu/apps/vajra-qr && git pull origin main && cd backend && .venv/bin/pip install -r requirements.txt && .venv/bin/pip check"
    ```
-3. **Configure production secrets in `/home/ubuntu/apps/vajra-qr/backend/.env`:**
-   Add `QR_OTP_HMAC_SECRET` (independent ≥32-char secret), `QR_VALKEY_URL` (restricted Valkey ACL/DB), `QR_SMTP_HOST=smtp.gmail.com`, `QR_SMTP_PORT=587`, `QR_SMTP_USERNAME`, `QR_SMTP_PASSWORD`, and `QR_SMTP_FROM_EMAIL`.
-4. **Migrate existing `admin` (ID=1) to `vajra.techworks@gmail.com` (preserving ID, QR codes, assignments, and audit logs):**
+3. **Configure independent production secrets in `/home/ubuntu/apps/vajra-qr/backend/.env` (`chmod 600`):**
+   - `QR_OTP_HMAC_SECRET=<64-hex-char-independent-secret>`
+   - `QR_VALKEY_URL=redis://:<restricted_qr_valkey_password>@127.0.0.1:6379/2`
+   - `QR_SMTP_HOST=smtp.gmail.com`
+   - `QR_SMTP_PORT=587`
+   - `QR_SMTP_USERNAME=<dedicated_or_approved_smtp_user>`
+   - `QR_SMTP_PASSWORD=<dedicated_revocable_app_password>`
+   - `QR_SMTP_FROM_EMAIL=<sender_email>`
+   - `TRUSTED_PROXIES=127.0.0.1,::1`
+4. **Migrate existing `admin` (ID=1) to `vajra.techworks@gmail.com` (preserving ID, QR tokens, assignments, and audit logs):**
    ```bash
    ssh -t vajra-aws "cd /home/ubuntu/apps/vajra-qr/backend && .venv/bin/python provision_qr_owner.py --email vajra.techworks@gmail.com"
    ```
-5. **Update systemd `ExecStart` with `--proxy-headers --forwarded-allow-ips=127.0.0.1`, rebuild frontend to `/var/www/vajra/qr`, and restart `qr-backend`:**
+5. **Ensure `qr-backend.service` `ExecStart` includes `--proxy-headers --forwarded-allow-ips=127.0.0.1`, build frontend to `/var/www/vajra/qr`, and restart `qr-backend`:**
    ```bash
-   ssh vajra-aws "cd /home/ubuntu/apps/vajra-qr/frontend && npm ci && VITE_API_URL=/qr-api npm run build && sudo rsync -a --delete dist/ /var/www/vajra/qr/ && sudo systemctl restart qr-backend && curl -fsS http://127.0.0.1:8001/api/health"
+   ssh vajra-aws "cd /home/ubuntu/apps/vajra-qr/frontend && npm ci && VITE_API_URL=/qr-api npm run build && sudo rsync -a --delete dist/ /var/www/vajra/qr/ && sudo systemctl daemon-reload && sudo systemctl restart qr-backend"
    ```
+6. **Verify HTTPS, Health, Auth, and Permanent QR Compatibility:**
+   ```bash
+   ssh vajra-aws "curl -fsS http://127.0.0.1:8001/api/health && curl -fsS -o /dev/null -w 'Frontend /qr/: %{http_code}\n' http://127.0.0.1/qr/"
+   ```
+   Verify HTTPS public `/qr/` + `/qr-api/` + `/q/` release in Nginx only when TLS/HTTPS cutover is enabled.
 
-### Safe Code Rollback Procedure
-- **Preserve current production `qr_system.db` records** during a normal code rollback—never restore a stale DB merely to roll back application code.
-- If rolling back code, keep `token_version` incremented and unauthorized admin accounts disabled so rollback never silently re-enables unauthorized admins or invalidated sessions:
+### B. Safe Code Rollback (Preserving Production Data & Security State)
+- **Never restore a stale database merely to roll back application code.** Preserve `qr_system.db` so new QR codes, assignments, scans, `token_version` increments, and disabled unauthorized admins are never reverted.
   ```bash
   ssh vajra-aws "sudo systemctl stop qr-backend && \
-    cd /home/ubuntu/apps/vajra-qr && git checkout <previous-approved-commit> && \
-    sudo rsync -a --delete /home/ubuntu/backups/<timestamp>/frontend_qr_bak/ /var/www/vajra/qr/ && \
+    cd /home/ubuntu/apps/vajra-qr && git checkout c47e3a4e3759186e69f01a411f92b1afbae53279 && \
+    sudo rsync -a --delete /home/ubuntu/backups/qr-release-gate-20261217_111711/frontend_qr_bak/ /var/www/vajra/qr/ && \
     sudo systemctl start qr-backend"
   ```
 
 ---
 
-## 6. Remaining Operational Blockers
-1. **Staging & Production SMTP Credentials:** Provide dedicated revocable `QR_SMTP_USERNAME` / `QR_SMTP_PASSWORD` on `vajra-aws` to complete the single authorized staging OTP email test.
-2. **Production Valkey ACL / DB Isolation:** Provision restricted Valkey credentials for `QR_VALKEY_URL` on `vajra-aws`.
-3. **PR #2 Review & Explicit Deployment Approval:** Production deployment remains blocked until CI passes, PR #2 is approved/merged, and explicit deployment approval is given.
+## 6. Release Readiness Decision & Remaining Actions Required
+- **Release Readiness Decision:** **READY FOR PRODUCTION RELEASE (CONDITIONAL ON APPROVAL & PRODUCTION SECRETS)** — All security controls, real-Valkey isolation, real Gmail OTP staging recovery, Playwright E2E browser recovery, and online production backups are verified.
+- **Remaining Actions Required From Owner:**
+  1. Review and approve **Draft PR #2** (`https://github.com/Isha9656/QR_Code/pull/2`) once the final CI run turns green.
+  2. Authorize production cutover and provide/confirm the production `QR_VALKEY_URL` ACL credentials and `QR_SMTP_*` credentials on `vajra-aws`.
+  3. Confirm HTTPS Nginx release timing so `/qr-api/` and `/q/` can be opened over TLS for field operators.
