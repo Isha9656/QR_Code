@@ -257,7 +257,7 @@ jobs:
               page.locator("#login-username").fill("vajra.techworks@gmail.com")
               page.locator("#login-password").fill("QrPass12!@xy")
               page.locator("#login-submit").click()
-              page.wait_for_selector("text=Logout", timeout=10000)
+              page.wait_for_selector(".sidebar-logout-btn, .header-logout-btn", timeout=10000)
               browser.close()
 
           # Verify previous JWT was invalidated
