@@ -3,7 +3,7 @@ os.environ["TESTING"] = "1"
 import time
 from datetime import datetime, timedelta
 import pytest
-from jose import jwt
+import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
