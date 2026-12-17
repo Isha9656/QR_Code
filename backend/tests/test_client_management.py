@@ -43,6 +43,7 @@ def setup_client_management_db():
     # 1. Users: Admin and Operator
     admin = User(
         username="client_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("AdminSecure#2026"),
         display_name="Client Admin",
         role=UserRole.ADMIN,

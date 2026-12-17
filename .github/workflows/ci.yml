@@ -1,0 +1,267 @@
+name: VAJRA QR Management CI & Security Validation
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests-and-valkey:
+    name: Python Backend, Real Valkey & Dependency Checks
+    runs-on: ubuntu-latest
+    services:
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TESTING: "1"
+      ENVIRONMENT: test
+      QR_VALKEY_URL: "redis://127.0.0.1:6379/2"
+      QR_OTP_HMAC_SECRET: "ci-qr-independent-otp-hmac-secret-at-least-32-chars"
+      SECRET_KEY: "ci-qr-jwt-signing-secret-key-at-least-32-characters!!"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install & Validate Backend Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip check
+
+      - name: Verify Isolated Valkey Readiness
+        run: |
+          python -c "import redis; client = redis.Redis.from_url('redis://127.0.0.1:6379/2'); assert client.ping() is True"
+
+      - name: Run Complete Backend Pytest Suite (Including Real Valkey Integration)
+        working-directory: backend
+        run: |
+          pytest -v --tb=short
+
+  frontend-build-and-audit:
+    name: Frontend Production Build & Full Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Frontend Dependencies & Run Full Audit
+        run: |
+          npm ci --prefix frontend
+          npm --prefix frontend audit --audit-level=high
+
+      - name: Build Frontend Production Bundle (/qr/ & /qr-api)
+        env:
+          VITE_API_URL: /qr-api
+        run: |
+          npm --prefix frontend run build
+
+      - name: Verify Production Assets Have No localhost:8000
+        run: |
+          if grep -rn "localhost:8000" frontend/dist/; then
+            echo "ERROR: localhost:8000 found in production frontend/dist!"
+            exit 1
+          fi
+          grep -q "/qr/manifest.json" frontend/dist/index.html
+          grep -q "/qr/sw.js" frontend/dist/index.html
+
+  secret-and-credential-scan:
+    name: Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Verify No Tracked Secrets, DBs, or Production .env Files
+        run: |
+          if git ls-files | grep -vE '\.env(\.[^.]+)?\.example$' | grep -E '(^|/)(\.env(\.|$)|.*\.db$|.*\.sqlite3?$|.*\.pem$|.*\.key$)'; then
+            echo "ERROR: Sensitive or database file is tracked in Git!"
+            exit 1
+          fi
+          if grep -rnE 'BEGIN (RSA|EC|OPENSSH) PRIVATE KEY' backend/ frontend/ --exclude-dir=node_modules --exclude-dir=venv; then
+            echo "ERROR: Private key material detected!"
+            exit 1
+          fi
+
+  browser-auth-verification:
+    name: Playwright Browser Auth & Recovery UI Verification
+    runs-on: ubuntu-latest
+    needs: [backend-tests-and-valkey, frontend-build-and-audit]
+    services:
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TESTING: "1"
+      ENVIRONMENT: test
+      QR_VALKEY_URL: "redis://127.0.0.1:6379/2"
+      QR_OTP_HMAC_SECRET: "ci-qr-independent-otp-hmac-secret-at-least-32-chars"
+      SECRET_KEY: "ci-qr-jwt-signing-secret-key-at-least-32-characters!!"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Node.js 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Backend, Playwright & Build Frontend
+        run: |
+          pip install -r backend/requirements.txt playwright
+          python -m playwright install --with-deps chromium
+          npm ci --prefix frontend
+          VITE_API_URL=/qr-api npm --prefix frontend run build
+
+      - name: Verify Complete Browser Password Recovery E2E in Headless Chromium
+        run: |
+          cd backend
+          python3 - <<'PY' &
+          import os, re, threading, uvicorn
+          from app.database import init_db, SessionLocal
+          from app.auth import hash_password
+          from app.models import User, UserRole
+          from app.core import admin_recovery
+          from app.main import app
+
+          init_db()
+          db = SessionLocal()
+          if not db.query(User).filter(User.email == "vajra.techworks@gmail.com").first():
+              db.add(User(
+                  username="admin",
+                  email="vajra.techworks@gmail.com",
+                  password_hash=hash_password("InitialOwner#2026!"),
+                  display_name="VAJRA QR Owner",
+                  role=UserRole.SUPER_ADMIN,
+                  is_active=True,
+                  must_change_password=False,
+              ))
+              db.commit()
+          db.close()
+
+          def _capture_email(*, recipient, subject, body):
+              m = re.search(r"\b(\d{6})\b", body)
+              if m:
+                  with open("/tmp/ci_otp.txt", "w") as f:
+                      f.write(m.group(1))
+
+          admin_recovery.send_email = _capture_email
+          uvicorn.run(app, host="127.0.0.1", port=8001, log_level="warning")
+          PY
+          BACK_PID=$!
+          cd ../frontend
+          npx vite preview --port 4173 --host 127.0.0.1 &
+          PREVIEW_PID=$!
+          trap "kill $BACK_PID $PREVIEW_PID 2>/dev/null || true" EXIT
+          sleep 4
+          python3 - <<'PY'
+          import httpx
+          from playwright.sync_api import sync_playwright
+
+          # Obtain an active JWT before reset to verify invalidation after reset
+          login_pre = httpx.post(
+              "http://127.0.0.1:8001/api/auth/login",
+              json={"username": "vajra.techworks@gmail.com", "password": "InitialOwner#2026!"},
+          )
+          assert login_pre.status_code == 200
+          old_token = login_pre.json()["access_token"]
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto("http://127.0.0.1:4173/qr/", wait_until="networkidle")
+              page.wait_for_selector("#forgot-password-link", timeout=10000)
+              page.locator("#forgot-password-link").click()
+              page.locator("#recovery-send-code").click()
+              page.wait_for_selector("#recovery-otp", timeout=10000)
+
+              # Read intercepted 6-digit OTP
+              with open("/tmp/ci_otp.txt") as f:
+                  real_otp = f.read().strip()
+              assert len(real_otp) == 6
+
+              # 1. Test eye toggle and specific password validation messages
+              assert page.locator("#recovery-new-password").get_attribute("type") == "password"
+              page.locator("#toggle-new-password").click()
+              assert page.locator("#recovery-new-password").get_attribute("type") == "text"
+              page.locator("#toggle-new-password").click()
+
+              page.locator("#recovery-otp").fill("000000")
+              page.locator("#recovery-new-password").fill("Abc12!@xy")  # 9 chars
+              page.locator("#recovery-confirm-password").fill("Abc12!@xy")
+              page.locator("#recovery-submit").click()
+              assert "Password is too short." in page.locator("#recovery-password-error").inner_text()
+
+              # 2. Valid 12-char password with invalid OTP shows OTP error, NOT password error
+              wrong_otp = "999999" if real_otp != "999999" else "111111"
+              page.locator("#recovery-otp").fill(wrong_otp)
+              page.locator("#recovery-new-password").fill("QrPass12!@xy")
+              page.locator("#recovery-confirm-password").fill("QrPass12!@xy")
+              assert page.locator("#password-checklist li[data-satisfied='true']").count() == 6
+              page.locator("#recovery-submit").click()
+              page.wait_for_selector("#recovery-otp-error", timeout=5000)
+              assert "Invalid or expired OTP." in page.locator("#recovery-otp-error").inner_text()
+              assert page.locator("#recovery-password-error").count() == 0
+
+              # 3. Valid 12-char password with real intercepted OTP succeeds
+              page.locator("#recovery-otp").fill(real_otp)
+              page.locator("#recovery-submit").click()
+              page.wait_for_selector("text=Password updated.", timeout=10000)
+
+              # 4. Return to Sign In and log in with new password
+              page.locator("button:has-text('Return to Sign In')").click()
+              page.wait_for_selector("#login-username", timeout=5000)
+              page.locator("#login-username").fill("vajra.techworks@gmail.com")
+              page.locator("#login-password").fill("QrPass12!@xy")
+              page.locator("#login-submit").click()
+              page.wait_for_selector(".sidebar-logout-btn, .header-logout-btn", timeout=10000)
+              browser.close()
+
+          # Verify previous JWT was invalidated
+          me_old = httpx.get("http://127.0.0.1:8001/api/auth/me", headers={"Authorization": f"Bearer {old_token}"})
+          assert me_old.status_code == 401
+          print("PASS: Complete Playwright E2E password recovery, checklist, OTP isolation, and JWT invalidation verified.")
+          PY

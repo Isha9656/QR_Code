@@ -2,57 +2,72 @@ import re
 import ipaddress
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, ConfigDict, field_validator
 from urllib.parse import urlparse
 
 
 # ---- Auth Schemas ----
 
+def validate_strong_password(raw: str) -> str:
+    """Enforce >= 10 non-padding chars plus upper, lower, digit, and special character."""
+    if len(raw.strip()) < 10:
+        raise ValueError("Password is too short. Use at least 10 characters.")
+    if not any(c.isupper() for c in raw):
+        raise ValueError("Uppercase letter is missing.")
+    if not any(c.islower() for c in raw):
+        raise ValueError("Lowercase letter is missing.")
+    if not any(c.isdigit() for c in raw):
+        raise ValueError("Number is missing.")
+    if not any(not c.isalnum() and not c.isspace() for c in raw):
+        raise ValueError("Special character is missing.")
+    return raw
+
+
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=50)
+    username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1)
+    email: Optional[str] = Field(None, max_length=255)
+
+
+class AdminRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AdminRecoveryResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    challenge_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
+    otp: str = Field(..., pattern=r"^[0-9]{6}$", repr=False)
+    new_password: SecretStr = Field(..., min_length=10, max_length=256)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_recovery_password_strength(cls, v: SecretStr) -> SecretStr:
+        validate_strong_password(v.get_secret_value())
+        return v
 
 
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(..., min_length=1)
-    new_password: str = Field(..., min_length=8, max_length=128)
+    new_password: str = Field(..., min_length=10, max_length=128)
 
     @field_validator("new_password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters long")
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one number")
-        if not any(c in "!@#$%^&*()-_=+[]{}|;:,.<>?/`~" for c in v):
-            raise ValueError("Password must contain at least one special character")
-        return v
+        return validate_strong_password(v)
 
 
 class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=50)
-    password: str = Field(..., min_length=8, max_length=128)
+    email: Optional[str] = Field(None, max_length=255)
+    password: str = Field(..., min_length=10, max_length=128)
     display_name: str = Field(..., min_length=1, max_length=100)
     role: str = Field(default="operator")
 
     @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters long")
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one number")
-        if not any(c in "!@#$%^&*()-_=+[]{}|;:,.<>?/`~" for c in v):
-            raise ValueError("Password must contain at least one special character")
-        return v
+        return validate_strong_password(v)
 
 
 class UpdateUserRequest(BaseModel):
@@ -62,27 +77,18 @@ class UpdateUserRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    new_password: str = Field(..., min_length=8, max_length=128)
+    new_password: str = Field(..., min_length=10, max_length=128)
 
     @field_validator("new_password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters long")
-        if not any(c.isupper() for c in v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(c.islower() for c in v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not any(c.isdigit() for c in v):
-            raise ValueError("Password must contain at least one number")
-        if not any(c in "!@#$%^&*()-_=+[]{}|;:,.<>?/`~" for c in v):
-            raise ValueError("Password must contain at least one special character")
-        return v
+        return validate_strong_password(v)
 
 
 class UserResponse(BaseModel):
     id: int
     username: str
+    email: Optional[str] = None
     display_name: str
     role: str
     is_active: bool

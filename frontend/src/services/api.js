@@ -50,6 +50,14 @@ export const authAPI = {
   resetPassword: (id, new_password) =>
     api.post(`/api/auth/users/${id}/reset-password`, { new_password }),
   deleteUser: (id) => api.delete(`/api/auth/users/${id}`),
+  requestAdminRecovery: () =>
+    api.post('/api/auth/admin/recovery/request', {}, { headers: { 'Cache-Control': 'no-store' } }),
+  resetAdminRecovery: (challenge_id, otp, new_password) =>
+    api.post(
+      '/api/auth/admin/recovery/reset',
+      { challenge_id, otp, new_password },
+      { headers: { 'Cache-Control': 'no-store' } }
+    ),
 };
 
 // QR Codes

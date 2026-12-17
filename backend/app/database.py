@@ -61,6 +61,13 @@ def init_db(target_engine=None):
         if "mfa_secret" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN mfa_secret VARCHAR(64) NULL"))
             conn.commit()
+        if "email" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(255) NULL"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+            conn.commit()
+        if "token_version" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"))
+            conn.commit()
         
         # Check audit_logs table
         audit_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(audit_logs)"))]

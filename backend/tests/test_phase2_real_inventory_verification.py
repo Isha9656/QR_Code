@@ -51,6 +51,7 @@ def setup_phase2_verification_db():
     # Users
     admin = User(
         username="verif_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("AdminSecure#2026"),
         display_name="Verification Admin",
         role=UserRole.ADMIN,

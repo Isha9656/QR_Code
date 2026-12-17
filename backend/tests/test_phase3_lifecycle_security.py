@@ -35,6 +35,7 @@ def setup_lifecycle_db():
     
     admin = User(
         username="admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("admin123"),
         display_name="Admin",
         role=UserRole.ADMIN,

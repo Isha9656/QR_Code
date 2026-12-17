@@ -17,7 +17,7 @@ This document outlines the operational procedures for deploying, securing, backi
    ```
    The backend will refuse to start if the default development secret is detected in production mode.
 3. **Mandatory Initial Admin Password & Password Replacement**:
-   In production, `INITIAL_ADMIN_PASSWORD` must be set to a secure password (minimum 12 characters, not `admin123`) before first startup. On initial startup, the default administrator account (`admin`) is created with `must_change_password=True`. Until changed via `/api/auth/change-password`, all normal operations are rejected with `HTTP 403 Forbidden`.
+   In production, `INITIAL_ADMIN_PASSWORD` must be set to a secure password (minimum 10 characters, not `admin123`) before first startup. On initial startup, the default administrator account (`admin`) is created with `must_change_password=True`. Until changed via `/api/auth/change-password`, all normal operations are rejected with `HTTP 403 Forbidden`.
 4. **Port Isolation (Coexistence with VAJRA Platform)**:
    The existing VAJRA Platform uses port `8000`. The QR backend runs independently on `127.0.0.1:8001` via the `qr-backend` systemd service and never touches port `8000`.
 

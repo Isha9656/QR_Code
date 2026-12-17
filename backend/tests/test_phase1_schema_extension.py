@@ -195,6 +195,7 @@ def test_phase1_assignment_lifecycle_api(tmp_path):
     db = TestingSession()
     admin_user = User(
         username="admin_test",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("admin123"),
         display_name="Admin Tester",
         role=UserRole.ADMIN,

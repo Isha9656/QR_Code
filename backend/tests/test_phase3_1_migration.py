@@ -26,11 +26,70 @@ def test_existing_database_migration(tmp_path):
     6. Existing legitimate accounts (e.g., operator or customized password) are NOT locked out.
     7. Revoked token table is created correctly.
     """
-    assert os.path.exists(ORIGINAL_PRE_PHASE3_BAK), f"Pre-Phase 3 backup file not found at {ORIGINAL_PRE_PHASE3_BAK}"
-    
-    # 1. Create isolated copy in temporary path
+    # 1. Create isolated copy in temporary path (or synthesize pre-Phase-3 DB in clean CI checkouts)
     test_db_copy = str(tmp_path / "migrated_qr_system_test.db")
-    shutil.copy2(ORIGINAL_PRE_PHASE3_BAK, test_db_copy)
+    if os.path.exists(ORIGINAL_PRE_PHASE3_BAK):
+        shutil.copy2(ORIGINAL_PRE_PHASE3_BAK, test_db_copy)
+    else:
+        from app.auth import hash_password
+        seed_conn = sqlite3.connect(test_db_copy)
+        seed_conn.executescript(
+            """
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY,
+                username VARCHAR(50) UNIQUE NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                display_name VARCHAR(100) NOT NULL,
+                role VARCHAR(20) NOT NULL,
+                is_active BOOLEAN NOT NULL DEFAULT 1,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME
+            );
+            CREATE TABLE qr_codes (
+                id INTEGER PRIMARY KEY,
+                qr_id VARCHAR(20) UNIQUE NOT NULL,
+                token VARCHAR(64) UNIQUE NOT NULL,
+                status VARCHAR(20) NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME,
+                current_destination TEXT,
+                current_business_name VARCHAR(200)
+            );
+            CREATE TABLE qr_assignments (
+                id INTEGER PRIMARY KEY,
+                qr_code_id INTEGER NOT NULL,
+                business_name VARCHAR(200) NOT NULL,
+                destination_url TEXT NOT NULL,
+                notes TEXT,
+                is_active BOOLEAN NOT NULL DEFAULT 1,
+                assigned_by INTEGER NOT NULL,
+                assigned_at DATETIME NOT NULL,
+                deactivated_at DATETIME,
+                deactivated_by INTEGER,
+                expiry_date DATETIME
+            );
+            """
+        )
+        seed_conn.execute(
+            "INSERT INTO users (id, username, password_hash, display_name, role, is_active, created_at) "
+            "VALUES (1, 'admin', ?, 'System Administrator', 'ADMIN', 1, '2026-01-01 00:00:00')",
+            (hash_password("admin123"),),
+        )
+        seed_conn.execute(
+            "INSERT INTO users (id, username, password_hash, display_name, role, is_active, created_at) "
+            "VALUES (2, 'operator', ?, 'Field Operator', 'OPERATOR', 1, '2026-01-01 00:00:00')",
+            (hash_password("OpPass#2026!"),),
+        )
+        seed_conn.execute(
+            "INSERT INTO qr_codes (id, qr_id, token, status, created_at, current_destination, current_business_name) "
+            "VALUES (1, 'QR-000001', 'perm_pre3_tok1', 'ACTIVE', '2026-01-01 00:00:00', 'https://example.com/1', 'Pre3 Biz')"
+        )
+        seed_conn.execute(
+            "INSERT INTO qr_assignments (id, qr_code_id, business_name, destination_url, is_active, assigned_by, assigned_at) "
+            "VALUES (1, 1, 'Pre3 Biz', 'https://example.com/1', 1, 1, '2026-01-01 00:00:00')"
+        )
+        seed_conn.commit()
+        seed_conn.close()
     
     # 2. Inspect pre-migration baseline in the copy
     pre_conn = sqlite3.connect(test_db_copy)

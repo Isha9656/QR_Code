@@ -35,6 +35,7 @@ def setup_audit_db():
     
     admin = User(
         username="audit_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("AuditAdmin#2026"),
         display_name="Audit Admin",
         role=UserRole.ADMIN,

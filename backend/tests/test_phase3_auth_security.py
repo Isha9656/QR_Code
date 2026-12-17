@@ -3,7 +3,7 @@ os.environ["TESTING"] = "1"
 import time
 from datetime import datetime, timedelta
 import pytest
-from jose import jwt
+import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -40,6 +40,7 @@ def setup_auth_db():
     # User requiring password change
     default_admin = User(
         username="default_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("admin123"),
         display_name="Default Administrator",
         role=UserRole.ADMIN,
@@ -47,12 +48,12 @@ def setup_auth_db():
         must_change_password=True,
     )
     
-    # Regular active admin
+    # Regular active operator for session revocation check
     normal_admin = User(
         username="normal_admin",
         password_hash=hash_password("AdminSecure#2026"),
-        display_name="Normal Administrator",
-        role=UserRole.ADMIN,
+        display_name="Normal Operator",
+        role=UserRole.OPERATOR,
         is_active=True,
         must_change_password=False,
     )

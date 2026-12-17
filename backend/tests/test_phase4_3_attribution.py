@@ -60,6 +60,7 @@ def setup_database():
     # Create admin user
     admin = User(
         username="admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("admin123"),
         display_name="Test Admin",
         role=UserRole.ADMIN,
