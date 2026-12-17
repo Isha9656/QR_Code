@@ -102,7 +102,7 @@ jobs:
 
       - name: Verify No Tracked Secrets, DBs, or Production .env Files
         run: |
-          if git ls-files | grep -E '(^|/)(\.env(\.|$)|.*\.db$|.*\.sqlite3?$|.*\.pem$|.*\.key$)'; then
+          if git ls-files | grep -vE '\.env(\.[^.]+)?\.example$' | grep -E '(^|/)(\.env(\.|$)|.*\.db$|.*\.sqlite3?$|.*\.pem$|.*\.key$)'; then
             echo "ERROR: Sensitive or database file is tracked in Git!"
             exit 1
           fi
