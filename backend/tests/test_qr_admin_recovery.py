@@ -503,12 +503,32 @@ def test_smtp_valkey_failures_and_https_enforcement(isolated_env, monkeypatch):
     valkey_fail = client.post("/api/auth/admin/recovery/request", json={})
     assert valkey_fail.status_code == 503
 
-    # 3. HTTPS enforcement in production
+    # 3. HTTPS enforcement in production (and spoofed X-Forwarded-Proto rejection)
     monkeypatch.setenv("TESTING", "0")
     monkeypatch.setenv("ENVIRONMENT", "production")
-    http_denied = client.post("/api/auth/admin/recovery/request", json={})
+    http_denied = client.post(
+        "/api/auth/admin/recovery/request",
+        json={},
+        headers={"X-Forwarded-Proto": "https"},
+    )
     assert http_denied.status_code == 403
     assert http_denied.json()["detail"] == "HTTPS required"
+
+
+def test_legacy_jwt_without_tv_rejected_after_migration_or_reset(isolated_env):
+    from app.auth import create_access_token
+
+    # Simulate owner migration / reset incrementing token_version > 1
+    db = TestingSessionLocal()
+    owner = db.query(User).filter(User.email == APPROVED_QR_OWNER_EMAIL).first()
+    owner.token_version = 2
+    owner_id = owner.id
+    db.commit()
+    db.close()
+
+    legacy_jwt = create_access_token(data={"sub": str(owner_id), "role": "super_admin"})
+    res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {legacy_jwt}"})
+    assert res.status_code == 401
 
 
 def test_legacy_migration_and_owner_provisioning_cli(monkeypatch, tmp_path):
@@ -551,3 +571,75 @@ def test_legacy_migration_and_owner_provisioning_cli(monkeypatch, tmp_path):
         assert "token_version" in cols
         row = conn.execute(text("SELECT id, username FROM users WHERE id = 42")).fetchone()
         assert row == (42, "admin")
+
+
+def test_real_valkey_otp_recovery_integration(monkeypatch):
+    """Runs against real isolated Valkey when QR_VALKEY_URL is set (CI & staging)."""
+    valkey_url = os.getenv("QR_VALKEY_URL", "").strip()
+    if not valkey_url:
+        pytest.skip("QR_VALKEY_URL not set in local environment; executed in CI and staging")
+
+    import redis
+    sync_client = redis.Redis.from_url(valkey_url, decode_responses=True)
+    try:
+        assert sync_client.ping() is True
+    except Exception as exc:
+        pytest.skip(f"Valkey not reachable at {valkey_url}: {exc}")
+
+    # Clean qr:auth:v1 keys in the isolated test DB before/after test
+    for k in sync_client.scan_iter(f"{QR_AUTH_NAMESPACE}:*"):
+        sync_client.delete(k)
+
+    app.dependency_overrides[get_db] = override_get_db
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    sent_emails = []
+    monkeypatch.setenv("QR_OTP_HMAC_SECRET", "real-valkey-otp-hmac-secret-at-least-32-chars!!")
+    monkeypatch.setattr(
+        admin_recovery,
+        "send_email",
+        lambda *, recipient, subject, body: sent_emails.append({"recipient": recipient, "subject": subject, "body": body}),
+    )
+
+    db = TestingSessionLocal()
+    owner = User(
+        username="admin",
+        email=APPROVED_QR_OWNER_EMAIL,
+        password_hash=hash_password("InitialOwner#2026!"),
+        display_name="VAJRA QR Owner",
+        role=UserRole.SUPER_ADMIN,
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(owner)
+    db.commit()
+    db.close()
+
+    try:
+        req = client.post("/api/auth/admin/recovery/request", json={})
+        assert req.status_code == 200
+        cid = req.json()["challenge_id"]
+        otp = _extract_otp(sent_emails[0]["body"])
+
+        # Verify key exists in real Valkey under qr:auth:v1:password-reset:*
+        keys = list(sync_client.scan_iter(f"{QR_AUTH_NAMESPACE}:password-reset:*"))
+        assert len(keys) >= 1
+
+        res = client.post(
+            "/api/auth/admin/recovery/reset",
+            json={"challenge_id": cid, "otp": otp, "new_password": "RealValkeyPass#2026!"},
+        )
+        assert res.status_code == 200
+
+        # Replay fails against real Valkey
+        replay = client.post(
+            "/api/auth/admin/recovery/reset",
+            json={"challenge_id": cid, "otp": otp, "new_password": "AnotherRealPass#2026!"},
+        )
+        assert replay.status_code == 400
+    finally:
+        for k in sync_client.scan_iter(f"{QR_AUTH_NAMESPACE}:*"):
+            sync_client.delete(k)
+        Base.metadata.drop_all(bind=engine)
+        app.dependency_overrides.clear()

@@ -1,0 +1,181 @@
+name: VAJRA QR Management CI & Security Validation
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests-and-valkey:
+    name: Python Backend, Real Valkey & Dependency Checks
+    runs-on: ubuntu-latest
+    services:
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TESTING: "1"
+      ENVIRONMENT: test
+      QR_VALKEY_URL: "redis://127.0.0.1:6379/2"
+      QR_OTP_HMAC_SECRET: "ci-qr-independent-otp-hmac-secret-at-least-32-chars"
+      SECRET_KEY: "ci-qr-jwt-signing-secret-key-at-least-32-characters!!"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install & Validate Backend Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip check
+
+      - name: Verify Isolated Valkey Readiness
+        run: |
+          python -c "import redis; client = redis.Redis.from_url('redis://127.0.0.1:6379/2'); assert client.ping() is True"
+
+      - name: Run Complete Backend Pytest Suite (Including Real Valkey Integration)
+        working-directory: backend
+        run: |
+          pytest -v --tb=short
+
+  frontend-build-and-audit:
+    name: Frontend Production Build & Full Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Frontend Dependencies & Run Full Audit
+        run: |
+          npm ci --prefix frontend
+          npm --prefix frontend audit --audit-level=high
+
+      - name: Build Frontend Production Bundle (/qr/ & /qr-api)
+        env:
+          VITE_API_URL: /qr-api
+        run: |
+          npm --prefix frontend run build
+
+      - name: Verify Production Assets Have No localhost:8000
+        run: |
+          if grep -rn "localhost:8000" frontend/dist/; then
+            echo "ERROR: localhost:8000 found in production frontend/dist!"
+            exit 1
+          fi
+          grep -q "/qr/manifest.json" frontend/dist/index.html
+          grep -q "/qr/sw.js" frontend/dist/index.html
+
+  secret-and-credential-scan:
+    name: Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Verify No Tracked Secrets, DBs, or Production .env Files
+        run: |
+          if git ls-files | grep -E '(^|/)(\.env(\.|$)|.*\.db$|.*\.sqlite3?$|.*\.pem$|.*\.key$)'; then
+            echo "ERROR: Sensitive or database file is tracked in Git!"
+            exit 1
+          fi
+          if grep -rnE 'BEGIN (RSA|EC|OPENSSH) PRIVATE KEY' backend/ frontend/ --exclude-dir=node_modules --exclude-dir=venv; then
+            echo "ERROR: Private key material detected!"
+            exit 1
+          fi
+
+  browser-auth-verification:
+    name: Playwright Browser Auth & Recovery UI Verification
+    runs-on: ubuntu-latest
+    needs: [backend-tests-and-valkey, frontend-build-and-audit]
+    services:
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TESTING: "1"
+      ENVIRONMENT: test
+      QR_VALKEY_URL: "redis://127.0.0.1:6379/2"
+      QR_OTP_HMAC_SECRET: "ci-qr-independent-otp-hmac-secret-at-least-32-chars"
+      SECRET_KEY: "ci-qr-jwt-signing-secret-key-at-least-32-characters!!"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Node.js 20 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Backend, Playwright & Build Frontend
+        run: |
+          pip install -r backend/requirements.txt playwright
+          python -m playwright install --with-deps chromium
+          npm ci --prefix frontend
+          VITE_API_URL=/qr-api npm --prefix frontend run build
+
+      - name: Verify Login & Forgot Password UI in Headless Chromium
+        run: |
+          cd frontend
+          npx vite preview --port 4173 --host 127.0.0.1 &
+          PREVIEW_PID=$!
+          trap "kill $PREVIEW_PID 2>/dev/null || true" EXIT
+          sleep 2
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto("http://127.0.0.1:4173/qr/login", wait_until="networkidle")
+              assert page.locator("#login-username").is_visible()
+              assert page.locator("#login-password").is_visible()
+              assert page.locator("#forgot-password-link").is_visible()
+              page.locator("#forgot-password-link").click()
+              assert page.locator("#recovery-send-code").is_visible()
+              assert page.locator("#recovery-back-login").is_visible()
+              browser.close()
+          print("PASS: Headless Chromium verified /qr/login and Forgot Password UI.")
+          PY

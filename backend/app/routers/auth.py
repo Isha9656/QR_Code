@@ -127,10 +127,17 @@ async def login(request: Request, body: LoginRequest, db: Session = Depends(get_
         )
 
     # Successful login: reset failed attempts & update last login
+    verified_hash = user.password_hash
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = datetime.utcnow()
     db.commit()
+    db.refresh(user)
+    if user.password_hash != verified_hash:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
 
     token = create_access_token(
         data={"sub": str(user.id), "role": user.role.value, "tv": user.token_version or 1}

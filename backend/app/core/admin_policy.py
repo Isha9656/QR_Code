@@ -59,19 +59,14 @@ def get_client_ip(request: Request) -> str:
 def require_https(request: Request) -> None:
     """
     Enforce HTTPS for administrator recovery endpoints.
-    Accepts direct TLS (scheme == 'https') or X-Forwarded-Proto == 'https'
-    strictly from explicitly configured TRUSTED_PROXIES.
+    Only the ASGI server (e.g., Uvicorn with --proxy-headers) may set scope['scheme'] = 'https'.
+    Spoofed X-Forwarded-Proto headers are never trusted directly.
     Allows testclient in TESTING=1 and loopback in development.
     """
     if request.scope.get("scheme") == "https":
         return
 
     peer = request.client.host if request.client else ""
-    if _is_trusted_proxy_peer(peer):
-        proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-        if proto == "https":
-            return
-
     env = (os.getenv("ENVIRONMENT") or get_settings().ENVIRONMENT or "development").strip().lower()
     testing = os.getenv("TESTING", "").strip() == "1"
 
