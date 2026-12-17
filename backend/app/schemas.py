@@ -2,15 +2,44 @@ import re
 import ipaddress
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, ConfigDict, field_validator
 from urllib.parse import urlparse
 
 
 # ---- Auth Schemas ----
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=50)
+    username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1)
+    email: Optional[str] = Field(None, max_length=255)
+
+
+class AdminRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AdminRecoveryResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    challenge_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
+    otp: str = Field(..., pattern=r"^[0-9]{6}$", repr=False)
+    new_password: SecretStr = Field(..., min_length=12, max_length=256)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_recovery_password_strength(cls, v: SecretStr) -> SecretStr:
+        raw = v.get_secret_value()
+        if len(raw.strip()) < 12:
+            raise ValueError("Password must contain at least 12 non-padding characters")
+        if not any(c.isupper() for c in raw):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.islower() for c in raw):
+            raise ValueError("Password must contain at least one lowercase letter")
+        if not any(c.isdigit() for c in raw):
+            raise ValueError("Password must contain at least one number")
+        if not any(c in "!@#$%^&*()-_=+[]{}|;:,.<>?/`~" for c in raw):
+            raise ValueError("Password must contain at least one special character")
+        return v
 
 
 class PasswordChangeRequest(BaseModel):
@@ -35,6 +64,7 @@ class PasswordChangeRequest(BaseModel):
 
 class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=50)
+    email: Optional[str] = Field(None, max_length=255)
     password: str = Field(..., min_length=8, max_length=128)
     display_name: str = Field(..., min_length=1, max_length=100)
     role: str = Field(default="operator")
@@ -83,6 +113,7 @@ class ResetPasswordRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
+    email: Optional[str] = None
     display_name: str
     role: str
     is_active: bool

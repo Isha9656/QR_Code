@@ -7,6 +7,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 from app.config import get_settings
+from app.core.admin_policy import APPROVED_QR_OWNER_EMAIL, is_approved_qr_admin
 from app.database import get_db
 from app.models import User, UserRole, RevokedToken
 
@@ -97,7 +98,23 @@ async def get_current_user(
             detail="User not found or inactive",
         )
 
-    # Check session invalidation from password changes
+    # Check session invalidation from password changes / resets
+    token_tv = payload.get("tv")
+    current_tv = user.token_version or 1
+    if token_tv is not None:
+        if int(token_tv) != int(current_tv):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired due to password change. Please log in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    elif current_tv > 1:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired due to password change. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     if user.password_changed_at:
         token_iat = payload.get("iat")
         if token_iat:
@@ -128,18 +145,18 @@ async def get_current_user(
 
 
 async def get_super_admin_user(current_user: User = Depends(get_current_user)) -> User:
-    """Require Super Admin (System Owner) role."""
-    if current_user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
+    """Require approved VAJRA QR System Owner (Super Admin) identity."""
+    if not is_approved_qr_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Super Admin / System Owner access required",
+            detail="Approved VAJRA QR System Owner access required",
         )
     return current_user
 
 
 async def get_admin_user(current_user: User = Depends(get_current_user)) -> User:
-    """Require Admin or Super Admin role."""
-    if current_user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
+    """Require approved VAJRA QR System Owner / Admin identity."""
+    if not is_approved_qr_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",
@@ -171,9 +188,13 @@ async def get_optional_user(
 
 
 def create_default_admin(db: Session):
-    """Create a default admin user if none exists and set must_change_password."""
+    """Create the approved QR owner account if none exists and enforce password hygiene."""
     current_settings = get_settings()
-    admin = db.query(User).filter(User.username == "admin").first()
+    admin = (
+        db.query(User)
+        .filter((User.email == APPROVED_QR_OWNER_EMAIL) | (User.username == "admin"))
+        .first()
+    )
     if admin is None:
         configured_pw = (current_settings.INITIAL_ADMIN_PASSWORD or "").strip()
         if current_settings.ENVIRONMENT.lower() == "production":
@@ -189,15 +210,16 @@ def create_default_admin(db: Session):
 
         admin = User(
             username="admin",
+            email=APPROVED_QR_OWNER_EMAIL,
             password_hash=hash_password(initial_pw),
-            display_name="System Administrator",
-            role=UserRole.ADMIN,
+            display_name="VAJRA QR Administrator",
+            role=UserRole.SUPER_ADMIN,
             is_active=True,
             must_change_password=True,
         )
         db.add(admin)
         db.commit()
-        print("[!] Default admin created with mandatory password change requirement.")
+        print("[!] Default QR owner created with mandatory password change requirement.")
     elif (
         (
             verify_password("admin123", admin.password_hash)

@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     INITIAL_ADMIN_PASSWORD: str = os.getenv("INITIAL_ADMIN_PASSWORD", "")
     OPERATOR_CAN_ASSIGN: bool = os.getenv("OPERATOR_CAN_ASSIGN", "true").lower() != "false"
     ENABLE_RATE_LIMITING: bool = os.getenv("ENABLE_RATE_LIMITING", "true").lower() != "false"
+
+    # QR Owner & OTP Recovery (Independent from main VAJRA platform)
+    QR_OTP_HMAC_SECRET: str = os.getenv("QR_OTP_HMAC_SECRET", "")
+    QR_VALKEY_URL: str = os.getenv("QR_VALKEY_URL", "")
+    QR_SMTP_HOST: str = os.getenv("QR_SMTP_HOST", "smtp.gmail.com")
+    QR_SMTP_PORT: int = int(os.getenv("QR_SMTP_PORT", "587"))
+    QR_SMTP_USERNAME: str = os.getenv("QR_SMTP_USERNAME", "")
+    QR_SMTP_PASSWORD: str = os.getenv("QR_SMTP_PASSWORD", "")
+    QR_SMTP_FROM_EMAIL: str = os.getenv("QR_SMTP_FROM_EMAIL", "")
     # Reverse Proxy & Trusted Proxies (comma-separated IPs/CIDRs, e.g. "127.0.0.1,::1,10.0.0.0/8")
     TRUSTED_PROXIES: str = os.getenv("TRUSTED_PROXIES", "")
 
@@ -125,6 +134,18 @@ class Settings(BaseSettings):
                     raise ValueError(
                         "CRITICAL SECURITY CONFIGURATION ERROR: "
                         "INITIAL_ADMIN_PASSWORD must be at least 12 characters and not 'admin123' in production."
+                    )
+            otp_secret = (self.QR_OTP_HMAC_SECRET or "").strip()
+            if otp_secret:
+                if len(otp_secret) < 32:
+                    raise ValueError(
+                        "CRITICAL SECURITY CONFIGURATION ERROR: "
+                        "QR_OTP_HMAC_SECRET must be at least 32 characters in production."
+                    )
+                if otp_secret == secret:
+                    raise ValueError(
+                        "CRITICAL SECURITY CONFIGURATION ERROR: "
+                        "QR_OTP_HMAC_SECRET must be independent from JWT SECRET_KEY."
                     )
             if self.INTERNAL_SERVICE_ENABLED:
                 key = (self.INTERNAL_SERVICE_KEY or "").strip()

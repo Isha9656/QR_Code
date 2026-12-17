@@ -1,9 +1,10 @@
 import json
 from datetime import datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.auth import (
@@ -13,11 +14,21 @@ from app.auth import (
 from app.models import User, UserRole, AuditLog, RevokedToken
 from app.schemas import (
     LoginRequest, TokenResponse, UserResponse, PasswordChangeRequest,
-    CreateUserRequest, UpdateUserRequest, ResetPasswordRequest
+    CreateUserRequest, UpdateUserRequest, ResetPasswordRequest,
+    AdminRecoveryRequest, AdminRecoveryResetRequest
 )
 from app.config import get_settings
+from app.core.admin_policy import (
+    APPROVED_QR_OWNER_EMAIL,
+    get_client_ip,
+    is_approved_qr_admin,
+    normalize_email,
+    require_https,
+)
+from app.core.admin_recovery import issue_code, reset_with_code
 from app.core.limiter import limiter
 from app.core.timezone import utc_now, to_ist_str
+from app.core.valkey_store import LOGIN_PREFIX, get_valkey_client, normalize_ip_address
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -25,11 +36,20 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 @router.post("/login", response_model=TokenResponse)
 @limiter.limit(lambda: get_settings().RATE_LIMIT_AUTH)
 async def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
-    """Authenticate user with rate limiting, lockout protection, and credential validation."""
-    user = db.query(User).filter(
-        User.username == body.username,
-        User.is_active == True
-    ).first()
+    """Authenticate user with rate limiting, lockout protection, and email/username credential validation."""
+    identifier = (body.email or body.username or "").strip()
+    identifier_lower = identifier.lower()
+
+    if "@" in identifier:
+        user = db.query(User).filter(
+            func.lower(User.email) == identifier_lower,
+            User.is_active == True,
+        ).first()
+    else:
+        user = db.query(User).filter(
+            User.username == identifier,
+            User.is_active == True,
+        ).first()
 
     # Check if account is temporarily locked due to brute force attempts
     if user and user.locked_until and user.locked_until > datetime.utcnow():
@@ -41,7 +61,7 @@ async def login(request: Request, body: LoginRequest, db: Session = Depends(get_
             entity_id=user.id,
             details=json.dumps({"reason": "account_locked", "remaining_minutes": lock_remaining}),
             status="failed",
-            ip_address=request.client.host if request.client else None,
+            ip_address=get_client_ip(request),
         )
         db.add(audit)
         db.commit()
@@ -49,23 +69,17 @@ async def login(request: Request, body: LoginRequest, db: Session = Depends(get_
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Account temporarily locked due to repeated failed attempts. Please try again in {lock_remaining} minutes.",
         )
-    
-    if not user or not verify_password(body.password, user.password_hash):
-        if user:
-            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
-            if user.failed_login_attempts >= 5:
-                user.locked_until = datetime.utcnow() + timedelta(minutes=15)
-            db.commit()
 
-        # Audit log failed login without exposing password
+    # Enforce exclusive owner identity for admin/super_admin accounts
+    if user and user.role in (UserRole.SUPER_ADMIN, UserRole.ADMIN) and not is_approved_qr_admin(user):
         audit = AuditLog(
-            user_id=user.id if user else None,
-            action="login_failed",
+            user_id=user.id,
+            action="admin_unauthorized_email",
             entity_type="user",
-            entity_id=user.id if user else None,
-            details=json.dumps({"attempted_username": body.username}),
+            entity_id=user.id,
+            details=json.dumps({"reason": "unapproved_admin_identity"}),
             status="failed",
-            ip_address=request.client.host if request.client else None,
+            ip_address=get_client_ip(request),
         )
         db.add(audit)
         db.commit()
@@ -73,15 +87,55 @@ async def login(request: Request, body: LoginRequest, db: Session = Depends(get_
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
-    
+
+    if not user or not verify_password(body.password, user.password_hash):
+        if user:
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            if user.failed_login_attempts >= 5:
+                user.locked_until = datetime.utcnow() + timedelta(minutes=15)
+            db.commit()
+
+        # Record failed attempt in isolated Valkey login namespace if configured
+        valkey = await get_valkey_client()
+        if valkey is not None:
+            try:
+                ip_norm = normalize_ip_address(get_client_ip(request))
+                async with valkey.pipeline(transaction=True) as pipe:
+                    pipe.incr(f"{LOGIN_PREFIX}ip:{ip_norm}")
+                    pipe.expire(f"{LOGIN_PREFIX}ip:{ip_norm}", 900, nx=True)
+                    await pipe.execute()
+            except Exception:
+                pass
+            finally:
+                await valkey.aclose()
+
+        # Audit log failed login without exposing password
+        audit = AuditLog(
+            user_id=user.id if user else None,
+            action="login_failed",
+            entity_type="user",
+            entity_id=user.id if user else None,
+            details=json.dumps({"attempted_username": identifier}),
+            status="failed",
+            ip_address=get_client_ip(request),
+        )
+        db.add(audit)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password",
+        )
+
     # Successful login: reset failed attempts & update last login
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = datetime.utcnow()
     db.commit()
 
-    token = create_access_token(data={"sub": str(user.id), "role": user.role.value})
-    
+    token = create_access_token(
+        data={"sub": str(user.id), "role": user.role.value, "tv": user.token_version or 1}
+    )
+
     # Audit successful login
     audit = AuditLog(
         user_id=user.id,
@@ -89,16 +143,64 @@ async def login(request: Request, body: LoginRequest, db: Session = Depends(get_
         entity_type="user",
         entity_id=user.id,
         status="success",
-        ip_address=request.client.host if request.client else None,
+        ip_address=get_client_ip(request),
     )
     db.add(audit)
     db.commit()
-    
+
     return TokenResponse(
         access_token=token,
         must_change_password=user.must_change_password,
         user=UserResponse.model_validate(user),
     )
+
+
+@router.post("/admin/recovery/request")
+async def request_admin_recovery(
+    body: AdminRecoveryRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Request a 6-digit password recovery OTP sent exclusively to the approved QR owner mailbox."""
+    require_https(request)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        challenge_id = await issue_code(db, get_client_ip(request))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Recovery unavailable.") from None
+    return {"challenge_id": challenge_id}
+
+
+@router.post("/admin/recovery/reset")
+async def reset_admin_recovery_password(
+    body: AdminRecoveryResetRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Verify OTP atomically, update owner password, and invalidate all existing QR JWT sessions."""
+    require_https(request)
+    response.headers["Cache-Control"] = "no-store"
+    new_password = body.new_password.get_secret_value()
+    try:
+        await reset_with_code(
+            db,
+            get_client_ip(request),
+            body.challenge_id,
+            body.otp,
+            new_password,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Recovery unavailable.") from None
+    return {
+        "status": "success",
+        "message": "Password updated. All existing sessions have been invalidated. Please sign in again.",
+    }
 
 
 @router.post("/logout")
@@ -225,16 +327,29 @@ async def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Username already exists",
         )
-    
-    if body.role == "super_admin":
-        user_role = UserRole.SUPER_ADMIN
-    elif body.role == "admin":
-        user_role = UserRole.ADMIN
+
+    normalized_email = normalize_email(body.email)
+    if normalized_email:
+        existing_email = db.query(User).filter(func.lower(User.email) == normalized_email).first()
+        if existing_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already exists",
+            )
+
+    if body.role in ("super_admin", "admin"):
+        if normalized_email != APPROVED_QR_OWNER_EMAIL:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the approved VAJRA QR owner identity may hold administrator privileges.",
+            )
+        user_role = UserRole.SUPER_ADMIN if body.role == "super_admin" else UserRole.ADMIN
     else:
         user_role = UserRole.OPERATOR
-    
+
     new_user = User(
         username=body.username,
+        email=normalized_email or None,
         password_hash=hash_password(body.password),
         display_name=body.display_name,
         role=user_role,
@@ -293,10 +408,13 @@ async def update_user(
     if body.is_active is not None:
         target_user.is_active = body.is_active
     if body.role is not None:
-        if body.role == "super_admin":
-            target_user.role = UserRole.SUPER_ADMIN
-        elif body.role == "admin":
-            target_user.role = UserRole.ADMIN
+        if body.role in ("super_admin", "admin"):
+            if normalize_email(target_user.email) != APPROVED_QR_OWNER_EMAIL:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cannot escalate non-owner account to administrator.",
+                )
+            target_user.role = UserRole.SUPER_ADMIN if body.role == "super_admin" else UserRole.ADMIN
         else:
             target_user.role = UserRole.OPERATOR
 
@@ -333,6 +451,7 @@ async def reset_user_password(
     target_user.password_hash = hash_password(body.new_password)
     target_user.must_change_password = True
     target_user.password_changed_at = datetime.utcnow()
+    target_user.token_version = (target_user.token_version or 1) + 1
     target_user.failed_login_attempts = 0
     target_user.locked_until = None
     

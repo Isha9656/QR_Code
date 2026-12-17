@@ -44,6 +44,7 @@ def setup_hardening_db():
     
     admin = User(
         username="sec_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("AdminPass123!"),
         display_name="Security Admin",
         role=UserRole.ADMIN,

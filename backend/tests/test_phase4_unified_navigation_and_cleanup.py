@@ -37,6 +37,7 @@ def setup_phase4_db():
 
     admin = User(
         username="phase4_admin",
+        email="vajra.techworks@gmail.com",
         password_hash=hash_password("AdminSecure#2026"),
         display_name="Phase 4 Admin",
         role=UserRole.ADMIN,
