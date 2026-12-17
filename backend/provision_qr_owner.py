@@ -31,7 +31,7 @@ def _validate_password(pw: str) -> str | None:
         return "Password must contain at least one lowercase letter."
     if not any(c.isdigit() for c in pw):
         return "Password must contain at least one number."
-    if not any(c in "!@#$%^&*()-_=+[]{}|;:,.<>?/`~" for c in pw):
+    if not any(not c.isalnum() and not c.isspace() for c in pw):
         return "Password must contain at least one special character."
     if pw == "admin123":
         return "Password cannot be the legacy default 'admin123'."

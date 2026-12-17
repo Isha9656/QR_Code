@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qr-manager-v2';
+const CACHE_NAME = 'qr-manager-v3';
 const STATIC_ASSETS = [
   '/qr/',
   '/qr/index.html',
@@ -43,11 +43,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache first for static assets, fallback to network
+  // Network first for HTML / navigation so updated SPA bundles are always picked up immediately
+  if (event.request.mode === 'navigate' || url.pathname === '/qr/' || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.ok && event.request.method === 'GET') {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseClone);
+            });
+          }
+          return response;
+        })
+        .catch(() => caches.match('/qr/') || caches.match('/qr/index.html'))
+    );
+    return;
+  }
+
+  // Cache first for hashed static assets, fallback to network
   event.respondWith(
     caches.match(event.request).then((cached) => {
       return cached || fetch(event.request).then((response) => {
-        // Cache successful responses
         if (response.ok && event.request.method === 'GET') {
           const responseClone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
@@ -56,10 +73,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       }).catch(() => {
-        // Return offline page for navigation requests
-        if (event.request.mode === 'navigate') {
-          return caches.match('/qr/') || caches.match('/qr/index.html');
-        }
         return new Response('Offline', { status: 503 });
       });
     })

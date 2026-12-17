@@ -711,3 +711,15 @@ def test_password_length_and_complexity_boundaries(isolated_env):
         json={"current_password": "Abcdef12!@", "new_password": "Abcdef12!@xy"},
     )
     assert chg_gt10.status_code == 200
+
+    # 3. Verify 12-char, 15-char, and diverse special characters (@#$%&*!_-+=.?'"\/) are all accepted
+    from app.schemas import validate_strong_password
+
+    for ch in "@#$%&*!_-+=.?\'\"\\/":
+        pw12 = f"VajraQr12{ch}xy"
+        assert len(pw12) == 12
+        assert validate_strong_password(pw12) == pw12
+
+    pw15 = "VajraQr#2026!xy"
+    assert len(pw15) == 15
+    assert validate_strong_password(pw15) == pw15

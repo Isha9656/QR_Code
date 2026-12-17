@@ -8,21 +8,18 @@ from urllib.parse import urlparse
 
 # ---- Auth Schemas ----
 
-PASSWORD_SPECIAL_CHARS = "!@#$%^&*()-_=+[]{}|;:,.<>?/`~"
-
-
 def validate_strong_password(raw: str) -> str:
     """Enforce >= 10 non-padding chars plus upper, lower, digit, and special character."""
     if len(raw.strip()) < 10:
-        raise ValueError("Password must contain at least 10 non-padding characters")
+        raise ValueError("Password is too short. Use at least 10 characters.")
     if not any(c.isupper() for c in raw):
-        raise ValueError("Password must contain at least one uppercase letter")
+        raise ValueError("Uppercase letter is missing.")
     if not any(c.islower() for c in raw):
-        raise ValueError("Password must contain at least one lowercase letter")
+        raise ValueError("Lowercase letter is missing.")
     if not any(c.isdigit() for c in raw):
-        raise ValueError("Password must contain at least one number")
-    if not any(c in PASSWORD_SPECIAL_CHARS for c in raw):
-        raise ValueError("Password must contain at least one special character")
+        raise ValueError("Number is missing.")
+    if not any(not c.isalnum() and not c.isspace() for c in raw):
+        raise ValueError("Special character is missing.")
     return raw
 
 

@@ -1,19 +1,26 @@
 import { useEffect, useState } from 'react';
 import { authAPI } from '../services/api';
 
-const PASSWORD_POLICY_MESSAGE =
-  'Use a password with at least 10 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
+function evaluatePasswordRules(password, confirmPassword) {
+  return {
+    minLength: password.trim().length >= 10,
+    hasUpper: /[A-Z]/.test(password),
+    hasLower: /[a-z]/.test(password),
+    hasNumber: /[0-9]/.test(password),
+    hasSpecial: /[^A-Za-z0-9\s]/.test(password),
+    matches: password.length > 0 && password === confirmPassword,
+  };
+}
 
-const SPECIAL_CHAR_REGEX = /[!@#$%^&*()\-_=+\[\]{}|;:,.<>?/`~]/;
-
-function isStrongPassword(password) {
-  return (
-    password.trim().length >= 10 &&
-    /[A-Z]/.test(password) &&
-    /[a-z]/.test(password) &&
-    /[0-9]/.test(password) &&
-    SPECIAL_CHAR_REGEX.test(password)
-  );
+function getSpecificPasswordError(password, confirmPassword) {
+  const rules = evaluatePasswordRules(password, confirmPassword);
+  if (!rules.minLength) return 'Password is too short.';
+  if (!rules.hasUpper) return 'Uppercase letter is missing.';
+  if (!rules.hasLower) return 'Lowercase letter is missing.';
+  if (!rules.hasNumber) return 'Number is missing.';
+  if (!rules.hasSpecial) return 'Special character is missing.';
+  if (!rules.matches) return 'Passwords do not match.';
+  return '';
 }
 
 export default function AdminRecovery({ onBack, onRecovered }) {
@@ -21,6 +28,8 @@ export default function AdminRecovery({ onBack, onRecovered }) {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retrySeconds, setRetrySeconds] = useState(0);
   const [error, setError] = useState('');
@@ -28,6 +37,8 @@ export default function AdminRecovery({ onBack, onRecovered }) {
   const [passwordError, setPasswordError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [done, setDone] = useState(false);
+
+  const rules = evaluatePasswordRules(newPassword, confirmPassword);
 
   useEffect(() => {
     if (retrySeconds <= 0) return;
@@ -70,6 +81,20 @@ export default function AdminRecovery({ onBack, onRecovered }) {
     }
   };
 
+  const handleNewPasswordChange = (value) => {
+    setNewPassword(value);
+    if (passwordError) {
+      setPasswordError(getSpecificPasswordError(value, confirmPassword));
+    }
+  };
+
+  const handleConfirmPasswordChange = (value) => {
+    setConfirmPassword(value);
+    if (passwordError) {
+      setPasswordError(getSpecificPasswordError(newPassword, value));
+    }
+  };
+
   const handleResetPassword = async (e) => {
     e.preventDefault();
     if (busy) return;
@@ -83,11 +108,9 @@ export default function AdminRecovery({ onBack, onRecovered }) {
       hasClientError = true;
     }
 
-    if (!isStrongPassword(newPassword)) {
-      setPasswordError(PASSWORD_POLICY_MESSAGE);
-      hasClientError = true;
-    } else if (newPassword !== confirmPassword) {
-      setPasswordError('Passwords do not match.');
+    const specificPwErr = getSpecificPasswordError(newPassword, confirmPassword);
+    if (specificPwErr) {
+      setPasswordError(specificPwErr);
       hasClientError = true;
     }
 
@@ -113,9 +136,14 @@ export default function AdminRecovery({ onBack, onRecovered }) {
         const retryHeader = Number(err.response?.headers?.['retry-after']) || 60;
         setError(`Too many requests. Try again in ${retryHeader} seconds.`);
       } else if (status === 400) {
-        setOtpError('Invalid or expired recovery code. Request a new code if attempts are exhausted.');
+        setOtpError('Invalid or expired OTP.');
       } else if (status === 422) {
-        setPasswordError(PASSWORD_POLICY_MESSAGE);
+        const clientPwErr = getSpecificPasswordError(newPassword, confirmPassword);
+        if (clientPwErr) {
+          setPasswordError(clientPwErr);
+        } else {
+          setOtpError('Invalid recovery request. Request a new OTP code if needed.');
+        }
       } else {
         setError('Password recovery is currently unavailable. Please try again later.');
       }
@@ -123,6 +151,15 @@ export default function AdminRecovery({ onBack, onRecovered }) {
       setBusy(false);
     }
   };
+
+  const checklistItems = [
+    { key: 'minLength', label: 'At least 10 characters', ok: rules.minLength },
+    { key: 'hasUpper', label: 'One uppercase letter', ok: rules.hasUpper },
+    { key: 'hasLower', label: 'One lowercase letter', ok: rules.hasLower },
+    { key: 'hasNumber', label: 'One number', ok: rules.hasNumber },
+    { key: 'hasSpecial', label: 'One special character', ok: rules.hasSpecial },
+    { key: 'matches', label: 'Passwords match', ok: rules.matches },
+  ];
 
   return (
     <div>
@@ -170,8 +207,11 @@ export default function AdminRecovery({ onBack, onRecovered }) {
                   className="form-input"
                   value={otp}
                   onChange={(e) => {
-                    setOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6));
-                    if (otpError) setOtpError('');
+                    const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 6);
+                    setOtp(cleaned);
+                    if (otpError && /^[0-9]{6}$/.test(cleaned)) {
+                      setOtpError('');
+                    }
                   }}
                   placeholder="Enter 6-digit code"
                   autoComplete="one-time-code"
@@ -183,47 +223,124 @@ export default function AdminRecovery({ onBack, onRecovered }) {
                   </div>
                 )}
               </div>
+
               <div className="form-group">
                 <label className="form-label" htmlFor="recovery-new-password">New Password</label>
-                <input
-                  id="recovery-new-password"
-                  type="password"
-                  className="form-input"
-                  value={newPassword}
-                  onChange={(e) => {
-                    setNewPassword(e.target.value);
-                    if (passwordError) setPasswordError('');
+                <div style={{ position: 'relative' }}>
+                  <input
+                    id="recovery-new-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    className="form-input"
+                    style={{ paddingRight: '42px' }}
+                    value={newPassword}
+                    onChange={(e) => handleNewPasswordChange(e.target.value)}
+                    placeholder="At least 10 characters"
+                    minLength={10}
+                    maxLength={256}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <button
+                    id="toggle-new-password"
+                    type="button"
+                    aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    style={{
+                      position: 'absolute',
+                      right: '10px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#64748b',
+                      fontSize: '0.85rem',
+                      padding: '4px',
+                    }}
+                  >
+                    {showNewPassword ? '🙈' : '👁️'}
+                  </button>
+                </div>
+
+                <ul
+                  id="password-checklist"
+                  aria-label="Password requirements"
+                  style={{
+                    listStyle: 'none',
+                    padding: '8px 10px',
+                    margin: '8px 0 0 0',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    display: 'grid',
+                    gap: '4px',
                   }}
-                  placeholder="At least 10 characters"
-                  minLength={10}
-                  maxLength={256}
-                  autoComplete="new-password"
-                  required
-                />
+                >
+                  {checklistItems.map((item) => (
+                    <li
+                      key={item.key}
+                      data-rule={item.key}
+                      data-satisfied={item.ok ? 'true' : 'false'}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        color: item.ok ? '#15803d' : '#64748b',
+                        fontWeight: item.ok ? 600 : 400,
+                      }}
+                    >
+                      <span aria-hidden="true">{item.ok ? '✓' : '○'}</span>
+                      <span>{item.label}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
+
               <div className="form-group">
                 <label className="form-label" htmlFor="recovery-confirm-password">Confirm New Password</label>
-                <input
-                  id="recovery-confirm-password"
-                  type="password"
-                  className="form-input"
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    if (passwordError) setPasswordError('');
-                  }}
-                  placeholder="Confirm new password"
-                  minLength={10}
-                  maxLength={256}
-                  autoComplete="new-password"
-                  required
-                />
+                <div style={{ position: 'relative' }}>
+                  <input
+                    id="recovery-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    className="form-input"
+                    style={{ paddingRight: '42px' }}
+                    value={confirmPassword}
+                    onChange={(e) => handleConfirmPasswordChange(e.target.value)}
+                    placeholder="Confirm new password"
+                    minLength={10}
+                    maxLength={256}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <button
+                    id="toggle-confirm-password"
+                    type="button"
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    style={{
+                      position: 'absolute',
+                      right: '10px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#64748b',
+                      fontSize: '0.85rem',
+                      padding: '4px',
+                    }}
+                  >
+                    {showConfirmPassword ? '🙈' : '👁️'}
+                  </button>
+                </div>
                 {passwordError && (
                   <div id="recovery-password-error" className="login-error" role="alert" style={{ marginTop: '6px', marginBottom: 0 }}>
                     {passwordError}
                   </div>
                 )}
               </div>
+
               <button
                 id="recovery-submit"
                 type="submit"
