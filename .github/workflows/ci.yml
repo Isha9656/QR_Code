@@ -169,7 +169,8 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch()
               page = browser.new_page()
-              page.goto("http://127.0.0.1:4173/qr/login", wait_until="networkidle")
+              page.goto("http://127.0.0.1:4173/qr/", wait_until="networkidle")
+              page.wait_for_selector("#login-username", timeout=10000)
               assert page.locator("#login-username").is_visible()
               assert page.locator("#login-password").is_visible()
               assert page.locator("#forgot-password-link").is_visible()
