@@ -68,6 +68,12 @@ def validate_tenant_destination_url(
     if parsed.username or parsed.password:
         raise DestinationValidationError("Destination URLs with embedded credentials are strictly prohibited.")
 
+    if parsed.port is not None:
+        raise DestinationValidationError("Custom ports are prohibited in destination URLs.")
+
+    if ".." in (parsed.path or "").split("/"):
+        raise DestinationValidationError("Path traversal segments are prohibited in destination URLs.")
+
     raw_hostname = (parsed.hostname or "").lower()
     if not raw_hostname:
         raise DestinationValidationError("Invalid URL: missing domain or hostname.")
@@ -87,13 +93,14 @@ def validate_tenant_destination_url(
     else:
         allowed_domains = [str(d).strip().lower() for d in raw_allowed if str(d).strip()]
 
-    # Identify matched platform domain
+    # Identify matched platform domain (either exact apex path-based or single-label subdomain)
     matched_domain = None
+    is_path_based = False
     for pd in allowed_domains:
         if raw_hostname == pd:
-            raise DestinationValidationError(
-                f"Apex domain '{raw_hostname}' cannot be used directly as a tenant destination."
-            )
+            matched_domain = pd
+            is_path_based = True
+            break
         if raw_hostname.endswith("." + pd):
             matched_domain = pd
             break
@@ -108,14 +115,33 @@ def validate_tenant_destination_url(
     if not is_dev_host and scheme != "https":
         raise DestinationValidationError("HTTPS is strictly required for production tenant destinations.")
 
-    # Extract candidate tenant slug
-    prefix = raw_hostname[: -len("." + matched_domain)]
-    parts = prefix.split(".")
-    if len(parts) != 1 or not parts[0].strip():
-        raise DestinationValidationError(
-            f"Multi-level or malformed subdomain '{prefix}' is strictly prohibited. Destination must contain exactly one tenant subdomain label."
-        )
-    candidate_slug = parts[0].strip().lower()
+    # Extract candidate tenant slug and product path
+    norm_path = (parsed.path or "").rstrip("/")
+    detected_product_type = None
+    if is_path_based:
+        segments = [seg for seg in norm_path.split("/") if seg]
+        if len(segments) != 3 or segments[0] != "b" or segments[2] not in ("review", "card"):
+            raise DestinationValidationError(
+                f"Invalid path-based destination '{parsed.path}'. Expected '/b/{{slug}}/review' or '/b/{{slug}}/card'."
+            )
+        candidate_slug = segments[1].strip().lower()
+        detected_product_type = "review_manager" if segments[2] == "review" else "digital_card"
+    else:
+        prefix = raw_hostname[: -len("." + matched_domain)]
+        parts = prefix.split(".")
+        if len(parts) != 1 or not parts[0].strip():
+            raise DestinationValidationError(
+                f"Multi-level or malformed subdomain '{prefix}' is strictly prohibited. Destination must contain exactly one tenant subdomain label."
+            )
+        candidate_slug = parts[0].strip().lower()
+        if norm_path == "/review":
+            detected_product_type = "review_manager"
+        elif norm_path == "/card":
+            detected_product_type = "digital_card"
+        else:
+            raise DestinationValidationError(
+                f"Invalid destination path '{parsed.path}'. Expected '/review' or '/card'."
+            )
 
     if candidate_slug in RESERVED_SUBDOMAINS:
         raise DestinationValidationError(
@@ -141,21 +167,8 @@ def validate_tenant_destination_url(
 
         if candidate_slug not in valid_slug_forms:
             raise DestinationValidationError(
-                f"Cross-tenant violation: destination subdomain '{candidate_slug}' does not match requested tenant '{expected_tenant_id}'."
+                f"Cross-tenant violation: destination slug '{candidate_slug}' does not match requested tenant '{expected_tenant_id}'."
             )
-
-    # Path & Product Type Validation
-    norm_path = (parsed.path or "").rstrip("/")
-    detected_product_type = None
-
-    if norm_path == "/review":
-        detected_product_type = "review_manager"
-    elif norm_path == "/card":
-        detected_product_type = "digital_card"
-    else:
-        raise DestinationValidationError(
-            f"Invalid destination path '{parsed.path}'. Expected '/review' or '/card'."
-        )
 
     if expected_product_type:
         norm_expected = expected_product_type.strip().lower()
