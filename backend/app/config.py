@@ -130,10 +130,10 @@ class Settings(BaseSettings):
                 )
             if self.INITIAL_ADMIN_PASSWORD:
                 init_pw = self.INITIAL_ADMIN_PASSWORD.strip()
-                if init_pw == "admin123" or len(init_pw) < 12:
+                if init_pw == "admin123" or len(init_pw) < 10:
                     raise ValueError(
                         "CRITICAL SECURITY CONFIGURATION ERROR: "
-                        "INITIAL_ADMIN_PASSWORD must be at least 12 characters and not 'admin123' in production."
+                        "INITIAL_ADMIN_PASSWORD must be at least 10 characters and not 'admin123' in production."
                     )
             otp_secret = (self.QR_OTP_HMAC_SECRET or "").strip()
             if otp_secret:

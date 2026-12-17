@@ -643,3 +643,71 @@ def test_real_valkey_otp_recovery_integration(monkeypatch):
             sync_client.delete(k)
         Base.metadata.drop_all(bind=engine)
         app.dependency_overrides.clear()
+
+
+def test_password_length_and_complexity_boundaries(isolated_env):
+    from app.schemas import PasswordChangeRequest, ResetPasswordRequest
+    from provision_qr_owner import _validate_password
+    from pydantic import ValidationError
+
+    fake_valkey, sent_emails = isolated_env
+
+    # 1. Schema & CLI boundary checks: 9 chars rejected, 10 chars accepted, >10 chars accepted, missing category rejected
+    assert _validate_password("Abcdef1!@") is not None  # 9 chars
+    assert _validate_password("Abcdef12!@") is None      # 10 chars (valid)
+    assert _validate_password("Abcdef12!@xy") is None    # 12 chars (valid)
+    assert _validate_password("abcdef12!@") is not None  # missing uppercase
+    assert _validate_password("ABCDEF12!@") is not None  # missing lowercase
+    assert _validate_password("Abcdefgh!@") is not None  # missing digit
+    assert _validate_password("Abcdef1234") is not None  # missing special
+
+    for schema_cls in (PasswordChangeRequest, ResetPasswordRequest):
+        kwargs = {"current_password": "OldPassword1!", "new_password": "Abcdef1!@"} if schema_cls is PasswordChangeRequest else {"new_password": "Abcdef1!@"}
+        with pytest.raises(ValidationError):
+            schema_cls(**kwargs)  # 9 chars rejected
+
+        kwargs["new_password"] = "Abcdef12!@"
+        assert schema_cls(**kwargs)  # 10 chars accepted
+
+    # 2. Recovery endpoint boundary checks: 9 chars & missing category rejected (422), 10 chars accepted (200)
+    req = client.post("/api/auth/admin/recovery/request", json={})
+    assert req.status_code == 200
+    cid = req.json()["challenge_id"]
+    otp = _extract_otp(sent_emails[0]["body"])
+
+    # 9 chars -> 422
+    r_9 = client.post(
+        "/api/auth/admin/recovery/reset",
+        json={"challenge_id": cid, "otp": otp, "new_password": "Abcdef1!@"},
+    )
+    assert r_9.status_code == 422
+
+    # Missing special char -> 422
+    r_no_sym = client.post(
+        "/api/auth/admin/recovery/reset",
+        json={"challenge_id": cid, "otp": otp, "new_password": "Abcdef1234"},
+    )
+    assert r_no_sym.status_code == 422
+
+    # Exact 10 chars meeting all requirements -> 200
+    r_10 = client.post(
+        "/api/auth/admin/recovery/reset",
+        json={"challenge_id": cid, "otp": otp, "new_password": "Abcdef12!@"},
+    )
+    assert r_10.status_code == 200
+
+    # Login with new 10-char password succeeds
+    login_10 = client.post(
+        "/api/auth/login",
+        json={"username": APPROVED_QR_OWNER_EMAIL, "password": "Abcdef12!@"},
+    )
+    assert login_10.status_code == 200
+    token_10 = login_10.json()["access_token"]
+
+    # Change password with >10 chars meeting all requirements -> 200
+    chg_gt10 = client.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {token_10}"},
+        json={"current_password": "Abcdef12!@", "new_password": "Abcdef12!@xy"},
+    )
+    assert chg_gt10.status_code == 200

@@ -1,6 +1,21 @@
 import { useEffect, useState } from 'react';
 import { authAPI } from '../services/api';
 
+const PASSWORD_POLICY_MESSAGE =
+  'Use a password with at least 10 characters, including an uppercase letter, a lowercase letter, a number and a special character.';
+
+const SPECIAL_CHAR_REGEX = /[!@#$%^&*()\-_=+\[\]{}|;:,.<>?/`~]/;
+
+function isStrongPassword(password) {
+  return (
+    password.trim().length >= 10 &&
+    /[A-Z]/.test(password) &&
+    /[a-z]/.test(password) &&
+    /[0-9]/.test(password) &&
+    SPECIAL_CHAR_REGEX.test(password)
+  );
+}
+
 export default function AdminRecovery({ onBack, onRecovered }) {
   const [challengeId, setChallengeId] = useState('');
   const [otp, setOtp] = useState('');
@@ -9,6 +24,8 @@ export default function AdminRecovery({ onBack, onRecovered }) {
   const [busy, setBusy] = useState(false);
   const [retrySeconds, setRetrySeconds] = useState(0);
   const [error, setError] = useState('');
+  const [otpError, setOtpError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [done, setDone] = useState(false);
 
@@ -21,6 +38,8 @@ export default function AdminRecovery({ onBack, onRecovered }) {
   const handleRequestCode = async () => {
     if (busy || retrySeconds > 0) return;
     setError('');
+    setOtpError('');
+    setPasswordError('');
     setStatusMessage('');
     setBusy(true);
     try {
@@ -55,17 +74,24 @@ export default function AdminRecovery({ onBack, onRecovered }) {
     e.preventDefault();
     if (busy) return;
     setError('');
+    setOtpError('');
+    setPasswordError('');
 
+    let hasClientError = false;
     if (!/^[0-9]{6}$/.test(otp.trim())) {
-      setError('Enter the 6-digit verification code.');
-      return;
+      setOtpError('Enter the 6-digit verification code.');
+      hasClientError = true;
     }
-    if (newPassword.trim().length < 12) {
-      setError('New password must be at least 12 characters.');
-      return;
+
+    if (!isStrongPassword(newPassword)) {
+      setPasswordError(PASSWORD_POLICY_MESSAGE);
+      hasClientError = true;
+    } else if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      hasClientError = true;
     }
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match.');
+
+    if (hasClientError) {
       return;
     }
 
@@ -87,9 +113,9 @@ export default function AdminRecovery({ onBack, onRecovered }) {
         const retryHeader = Number(err.response?.headers?.['retry-after']) || 60;
         setError(`Too many requests. Try again in ${retryHeader} seconds.`);
       } else if (status === 400) {
-        setError('Invalid or expired recovery code. Request a new code if attempts are exhausted.');
+        setOtpError('Invalid or expired recovery code. Request a new code if attempts are exhausted.');
       } else if (status === 422) {
-        setError('Use a 6-digit code and a strong password (12+ chars with upper, lower, number, symbol).');
+        setPasswordError(PASSWORD_POLICY_MESSAGE);
       } else {
         setError('Password recovery is currently unavailable. Please try again later.');
       }
@@ -132,7 +158,7 @@ export default function AdminRecovery({ onBack, onRecovered }) {
           {error && <div className="login-error" role="alert">{error}</div>}
 
           {challengeId && (
-            <form onSubmit={handleResetPassword} style={{ marginBottom: '12px' }}>
+            <form onSubmit={handleResetPassword} noValidate style={{ marginBottom: '12px' }}>
               <div className="form-group">
                 <label className="form-label" htmlFor="recovery-otp">6-Digit OTP Code</label>
                 <input
@@ -143,11 +169,19 @@ export default function AdminRecovery({ onBack, onRecovered }) {
                   maxLength={6}
                   className="form-input"
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6));
+                    if (otpError) setOtpError('');
+                  }}
                   placeholder="Enter 6-digit code"
                   autoComplete="one-time-code"
                   required
                 />
+                {otpError && (
+                  <div id="recovery-otp-error" className="login-error" role="alert" style={{ marginTop: '6px', marginBottom: 0 }}>
+                    {otpError}
+                  </div>
+                )}
               </div>
               <div className="form-group">
                 <label className="form-label" htmlFor="recovery-new-password">New Password</label>
@@ -156,9 +190,12 @@ export default function AdminRecovery({ onBack, onRecovered }) {
                   type="password"
                   className="form-input"
                   value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="At least 12 characters"
-                  minLength={12}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    if (passwordError) setPasswordError('');
+                  }}
+                  placeholder="At least 10 characters"
+                  minLength={10}
                   maxLength={256}
                   autoComplete="new-password"
                   required
@@ -171,13 +208,21 @@ export default function AdminRecovery({ onBack, onRecovered }) {
                   type="password"
                   className="form-input"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (passwordError) setPasswordError('');
+                  }}
                   placeholder="Confirm new password"
-                  minLength={12}
+                  minLength={10}
                   maxLength={256}
                   autoComplete="new-password"
                   required
                 />
+                {passwordError && (
+                  <div id="recovery-password-error" className="login-error" role="alert" style={{ marginTop: '6px', marginBottom: 0 }}>
+                    {passwordError}
+                  </div>
+                )}
               </div>
               <button
                 id="recovery-submit"

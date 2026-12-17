@@ -198,10 +198,10 @@ def create_default_admin(db: Session):
     if admin is None:
         configured_pw = (current_settings.INITIAL_ADMIN_PASSWORD or "").strip()
         if current_settings.ENVIRONMENT.lower() == "production":
-            if not configured_pw or configured_pw == "admin123" or len(configured_pw) < 12:
+            if not configured_pw or configured_pw == "admin123" or len(configured_pw) < 10:
                 raise ValueError(
                     "CRITICAL SECURITY CONFIGURATION ERROR: "
-                    "INITIAL_ADMIN_PASSWORD must be set to a secure password (at least 12 characters, "
+                    "INITIAL_ADMIN_PASSWORD must be set to a secure password (at least 10 characters, "
                     "not 'admin123') in production before initial admin creation."
                 )
             initial_pw = configured_pw

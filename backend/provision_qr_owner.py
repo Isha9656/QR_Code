@@ -23,8 +23,8 @@ from app.services.backup_service import create_online_backup
 
 
 def _validate_password(pw: str) -> str | None:
-    if len(pw.strip()) < 12:
-        return "Password must be at least 12 non-padding characters."
+    if len(pw.strip()) < 10:
+        return "Password must be at least 10 non-padding characters."
     if not any(c.isupper() for c in pw):
         return "Password must contain at least one uppercase letter."
     if not any(c.islower() for c in pw):
@@ -64,7 +64,7 @@ def provision_owner(
             print(f"[!] Backup warning (continuing if DB not yet created): {exc}")
 
     if password is None:
-        pw1 = getpass.getpass(f"Enter strong password for {APPROVED_QR_OWNER_EMAIL} (min 12 chars): ")
+        pw1 = getpass.getpass(f"Enter strong password for {APPROVED_QR_OWNER_EMAIL} (min 10 chars): ")
         pw2 = getpass.getpass("Confirm password: ")
         if pw1 != pw2:
             print("[ERROR] Passwords do not match.", file=sys.stderr)
