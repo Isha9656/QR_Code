@@ -96,7 +96,9 @@ export default function Header({ onToggleMobileMenu, sidebarCollapsed, onToggleS
         </button>
 
         <NavLink to="/" className="brand-logo">
-          <span className="brand-icon">📱</span>
+          <span className="brand-icon">
+            <img src={`${import.meta.env.BASE_URL}vajra-icon.png?v=2`} alt="VAJRA" style={{ width: 24, height: 24, objectFit: 'contain', display: 'block' }} />
+          </span>
           <span className="brand-title">QR Enterprise</span>
         </NavLink>
       </div>
