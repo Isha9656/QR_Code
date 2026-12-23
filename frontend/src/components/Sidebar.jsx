@@ -55,7 +55,9 @@ export default function Sidebar({ collapsed, mobileOpen, onCloseMobile }) {
       <aside className={`app-sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         {/* Sidebar Brand Header */}
         <div className="sidebar-brand">
-          <span className="sidebar-brand-icon">⚡</span>
+          <span className="sidebar-brand-icon">
+            <img src={`${import.meta.env.BASE_URL}vajra-icon.png?v=2`} alt="VAJRA" style={{ width: 24, height: 24, objectFit: 'contain', display: 'block' }} />
+          </span>
           {!collapsed && (
             <div className="sidebar-brand-text">
               <span className="brand-main">QR SYSTEM</span>

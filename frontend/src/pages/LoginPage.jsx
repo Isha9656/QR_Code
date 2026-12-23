@@ -29,7 +29,9 @@ export default function LoginPage() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-logo">
-          <div className="logo-icon">📱</div>
+          <div className="logo-icon">
+            <img src={`${import.meta.env.BASE_URL}vajra-icon.png?v=2`} alt="VAJRA" style={{ width: 44, height: 44, objectFit: 'contain', display: 'block', margin: '0 auto' }} />
+          </div>
           <h2>VAJRA QR Management</h2>
           <p>{showRecovery ? 'Administrator Password Recovery' : 'Internal Management System'}</p>
         </div>
