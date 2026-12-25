@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { printAPI, qrAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { extractApiErrorMessage, getPrintStudioState } from '../utils/printStudioUtils';
 
 export default function PrintStudioPage() {
   const { isAdmin } = useAuth();
@@ -14,6 +15,8 @@ export default function PrintStudioPage() {
   const [selectedIds, setSelectedIds] = useState(initialSelectedIds);
   const [quantity, setQuantity] = useState(24);
   const [unassignedStats, setUnassignedStats] = useState({ available: 0, total: 0 });
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventoryError, setInventoryError] = useState('');
 
   // Print Configuration Settings
   const [qrSize, setQrSize] = useState(30); // mm
@@ -30,9 +33,11 @@ export default function PrintStudioPage() {
 
   // Sheet Layout & Preview State
   const [previewData, setPreviewData] = useState(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(true);
+  const [previewError, setPreviewError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [downloading, setDownloading] = useState(false);
+  const exportInFlightRef = useRef(false);
   const [toast, setToast] = useState(null);
   const [validationError, setValidationError] = useState('');
 
@@ -52,11 +57,13 @@ export default function PrintStudioPage() {
   }, [toast]);
 
   const loadUnassignedInventory = async () => {
+    setInventoryLoading(true);
+    setInventoryError('');
     try {
       const res = await qrAPI.getStats();
       setUnassignedStats({
-        available: res.data.unassigned,
-        total: res.data.total,
+        available: res.data.unassigned ?? 0,
+        total: res.data.total ?? 0,
       });
 
       // If in selected mode, verify all selected are unassigned
@@ -65,6 +72,10 @@ export default function PrintStudioPage() {
       }
     } catch (err) {
       console.error('Failed to load stats', err);
+      const msg = await extractApiErrorMessage(err, 'Failed to load QR inventory status');
+      setInventoryError(msg);
+    } finally {
+      setInventoryLoading(false);
     }
   };
 
@@ -86,6 +97,7 @@ export default function PrintStudioPage() {
 
   const updateSheetPreview = async () => {
     setPreviewLoading(true);
+    setPreviewError('');
     setValidationError('');
     try {
       const payload = {
@@ -113,19 +125,49 @@ export default function PrintStudioPage() {
         setCurrentPage(1);
       }
     } catch (err) {
-      setValidationError(err.response?.data?.detail || 'Layout calculation failed');
+      const msg = await extractApiErrorMessage(err, 'Layout calculation failed');
+      if (err?.response?.status === 400) {
+        setValidationError(msg);
+      } else {
+        setPreviewError(msg);
+      }
       setPreviewData(null);
     } finally {
       setPreviewLoading(false);
     }
   };
 
+  const studioState = getPrintStudioState({
+    inventoryLoading,
+    inventoryError,
+    previewLoading,
+    previewError,
+    unassignedAvailable: unassignedStats.available,
+    previewData,
+    validationError,
+    downloading,
+  });
+
   const handleDownloadPDF = async () => {
+    if (exportInFlightRef.current || downloading) {
+      return;
+    }
     if (validationError) {
       setToast({ type: 'error', message: 'Please resolve validation errors before printing' });
       return;
     }
+    if (studioState.isEmptyInventory) {
+      setToast({
+        type: 'error',
+        message: 'No unassigned QR codes available. Generate QR codes before exporting a PDF.',
+      });
+      return;
+    }
+    if (!studioState.canExport) {
+      return;
+    }
 
+    exportInFlightRef.current = true;
     setDownloading(true);
     try {
       const payload = {
@@ -157,11 +199,13 @@ export default function PrintStudioPage() {
       URL.revokeObjectURL(url);
       setToast({ type: 'success', message: 'Printable A4 Sheet PDF downloaded successfully!' });
     } catch (err) {
+      const message = await extractApiErrorMessage(err, 'Failed to generate PDF sheet');
       setToast({
         type: 'error',
-        message: err.response?.data?.detail || 'Failed to generate PDF sheet',
+        message,
       });
     } finally {
+      exportInFlightRef.current = false;
       setDownloading(false);
     }
   };
@@ -205,7 +249,13 @@ export default function PrintStudioPage() {
       <div className="studio-top-banner">
         <div className="inventory-stat-badge">
           <span>Available Unassigned Codes:</span>
-          <strong>{unassignedStats.available} ready</strong>
+          <strong>
+            {inventoryLoading
+              ? 'Loading...'
+              : inventoryError
+                ? 'Unavailable'
+                : `${studioState.confirmedAvailable ?? unassignedStats.available} ready`}
+          </strong>
         </div>
 
         <div className="mode-toggle-group">
@@ -435,11 +485,18 @@ export default function PrintStudioPage() {
             <button
               className="btn btn-primary btn-lg w-full"
               onClick={handleDownloadPDF}
-              disabled={downloading || Boolean(validationError)}
+              disabled={!studioState.canExport}
             >
               {downloading ? '⏳ Rendering High-Res PDF...' : '📥 Generate & Download Printable A4 PDF'}
             </button>
-            <p className="action-hint">Standard A4 format (210 × 297 mm) ready for sticker paper printing.</p>
+            {studioState.isEmptyInventory ? (
+              <p className="action-hint">
+                No unassigned QR codes available.{' '}
+                <Link to="/generate">Generate QR codes</Link> before exporting a PDF.
+              </p>
+            ) : (
+              <p className="action-hint">Standard A4 format (210 × 297 mm) ready for sticker paper printing.</p>
+            )}
           </div>
         </div>
 
@@ -490,10 +547,35 @@ export default function PrintStudioPage() {
               )}
 
               {/* Sheet QR Grid */}
-              {previewLoading ? (
+              {studioState.isLoading ? (
                 <div className="sheet-loading-placeholder">
                   <div className="spinner" />
                   <span>Calculating grid layout...</span>
+                </div>
+              ) : studioState.apiError ? (
+                <div className="empty-state" style={{ padding: '40px 20px' }}>
+                  <div className="empty-icon">⚠️</div>
+                  <h3>Unable to Load Print Preview</h3>
+                  <p>{studioState.apiError}</p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      loadUnassignedInventory();
+                      updateSheetPreview();
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : studioState.isEmptyInventory ? (
+                <div className="empty-state" style={{ padding: '40px 20px' }}>
+                  <div className="empty-icon">📭</div>
+                  <h3>No Unassigned QR Codes</h3>
+                  <p>No unassigned QR codes available. Generate QR codes before exporting a PDF.</p>
+                  <Link to="/generate" className="btn btn-primary">
+                    ⚡ Generate QR Codes
+                  </Link>
                 </div>
               ) : (
                 <div
